@@ -72,6 +72,11 @@
 }
 
 @media (max-width: 640px) {
+  /* The title, not the tinted details, is under it here. */
+  .card-dialog__presence {
+    --presence-ring: var(--color-surface);
+  }
+
   .card-dialog__content {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
@@ -94,6 +99,14 @@
     background: none;
     border-left: none;
   }
+}
+
+.card-dialog__presence {
+  position: absolute;
+  top: 13px;
+  right: 52px;
+  z-index: 1;
+  --presence-ring: var(--palette-gray-tint);
 }
 
 .card-dialog__close {

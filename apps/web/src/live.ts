@@ -1,9 +1,10 @@
-// Live updates: one Socket.IO connection while the user is signed in, following the board on screen. A notice
-// marks what changed as stale and TanStack Query reads it again, through the API and its checks; so does a
-// reconnection, for the notices missed while away.
-import { type LiveClientEvents, type LiveServerEvents, liveSocketPath } from '@flowboard/shared';
+// Live updates: one Socket.IO connection while the user is signed in, following the board on screen and the
+// card open on it. A notice marks what changed as stale and TanStack Query reads it again, through the API and
+// its checks; so does a reconnection, for the notices missed while away. Presence, who else is on the board and
+// on which card, is kept here as the server last told it.
+import { type LiveClientEvents, type LiveServerEvents, liveSocketPath, type PresentMember } from '@flowboard/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { setLiveSocketId } from './api.ts';
 import { boardQuery, boardsQuery, cardCommentsQuery } from './board/board-queries.ts';
@@ -12,12 +13,31 @@ import { moveKey } from './board/move-mutations.ts';
 // Same origin, through the dev proxy in development; opened by useLiveConnection only.
 const socket: Socket<LiveServerEvents, LiveClientEvents> = io({ path: liveSocketPath, autoConnect: false });
 
-/** The board on screen, followed again after each reconnection. */
+/** The board on screen and the card open on it, both followed again after each reconnection. */
 let followed: string | null = null;
+let openCard: string | null = null;
 
+// The card goes once the board is followed: the server takes a card only on the board the connection follows.
 function follow(boardId: string | null): void {
   // The answer says only whether it worked: a board not followed still loads, it just does not update itself.
-  if (socket.connected) socket.emit('board:watch', boardId, () => {});
+  if (!socket.connected) return;
+  socket.emit('board:watch', boardId, () => {
+    if (boardId !== null && openCard !== null) socket.emit('card:open', openCard);
+  });
+}
+
+let presence: { boardId: string; members: PresentMember[] } | null = null;
+const presenceListeners = new Set<() => void>();
+const nobody: PresentMember[] = [];
+
+function setPresence(next: typeof presence): void {
+  presence = next;
+  for (const listener of presenceListeners) listener();
+}
+
+function subscribePresence(listener: () => void): () => void {
+  presenceListeners.add(listener);
+  return () => presenceListeners.delete(listener);
 }
 
 /** Keeps the connection open while `signedIn`, and closes it on sign-out. Called once, by App. */
@@ -32,8 +52,10 @@ export function useLiveConnection(signedIn: boolean): void {
       follow(followed);
     }
 
+    // Until it is back, nobody is shown rather than people who may have gone.
     function handleDisconnect() {
       setLiveSocketId(undefined);
+      setPresence(null);
     }
 
     // Notices may have been missed while the connection was down: everything on screen is read again.
@@ -57,6 +79,7 @@ export function useLiveConnection(signedIn: boolean): void {
     }
 
     socket.on('connect', handleConnect);
+    socket.on('presence', setPresence);
     socket.on('disconnect', handleDisconnect);
     socket.io.on('reconnect', handleReconnect);
     socket.on('board:changed', handleBoardChanged);
@@ -64,12 +87,14 @@ export function useLiveConnection(signedIn: boolean): void {
     socket.connect();
     return () => {
       socket.off('connect', handleConnect);
+      socket.off('presence', setPresence);
       socket.off('disconnect', handleDisconnect);
       socket.io.off('reconnect', handleReconnect);
       socket.off('board:changed', handleBoardChanged);
       socket.off('comments:changed', handleCommentsChanged);
       socket.disconnect();
       setLiveSocketId(undefined);
+      setPresence(null);
     };
   }, [signedIn, queryClient]);
 }
@@ -85,4 +110,23 @@ export function useLiveBoard(boardId: string): void {
       follow(null);
     };
   }, [boardId]);
+}
+
+/** Tells the others on the board that this tab has the card open, while it is. Called by CardDialog. */
+export function useLiveCard(cardId: string): void {
+  useEffect(() => {
+    openCard = cardId;
+    if (socket.connected && followed !== null) socket.emit('card:open', cardId);
+    return () => {
+      if (openCard !== cardId) return;
+      openCard = null;
+      if (socket.connected && followed !== null) socket.emit('card:open', null);
+    };
+  }, [cardId]);
+}
+
+/** Who is on the board, the user included (`you`), with the cards they have open; nobody while not known. */
+export function useBoardPresence(boardId: string): PresentMember[] {
+  const current = useSyncExternalStore(subscribePresence, () => presence);
+  return current?.boardId === boardId ? current.members : nobody;
 }
