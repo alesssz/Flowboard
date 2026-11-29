@@ -1,6 +1,7 @@
 // Live updates over Socket.IO, on the API's own HTTP server: who may connect (a session, and the API's own
-// Host and Origin), which board each connection follows (one, of the user's), and the notices writes send.
-// Notices carry ids only: what changed is read again through the API, which checks every request.
+// Host and Origin), which board each connection follows (one, of the user's) and which card its tab has open,
+// the notices writes send, and who else is on each board. Messages carry ids only: what changed is read again
+// through the API, which checks every request.
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { TLSSocket } from 'node:tls';
 import { type LiveClientEvents, type LiveServerEvents, liveSocketHeader, liveSocketPath } from '@flowboard/shared';
@@ -8,7 +9,6 @@ import type { Request, Response } from 'express';
 import { Server } from 'socket.io';
 import { signedInUser } from '../auth/require-session.ts';
 import { readSessionFrom, type SessionSource } from '../auth/sessions.ts';
-import { memberOf } from '../boards/access.ts';
 import type { PrismaClient } from '../db/client.ts';
 import { isAllowedHost, isAllowedOrigin } from '../security.ts';
 
@@ -48,12 +48,20 @@ export function writerOf(req: Request, res: Response): Writer {
 interface SocketData {
   userId: string;
   sessionId: string;
+  /** The board the connection follows, and the user's member on it; unset while it follows none. */
+  boardId?: string;
+  memberId?: string;
+  /** The card the tab has open, on that board. */
+  cardId?: string;
 }
 
 /** Messages from the browser are a board id and an acknowledgement: anything bigger is not read. */
 const MAX_MESSAGE_BYTES = 4 * 1024;
 
 const room = (boardId: string) => `board:${boardId}`;
+
+/** An id the browser sent, before it reaches a query: a string of a plausible length. */
+const isId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 100;
 
 /** Live updates for `prisma`'s boards, listening once attach() has the HTTP server; close() with it. */
 export function createLive(prisma: PrismaClient, { allowedHosts = [] as readonly string[] } = {}) {
@@ -67,6 +75,46 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [] as readonly
       callback(null, isAllowedHost(hostnameOf(req), allowedHosts) && isAllowedOrigin(req.headers.origin, allowedHosts));
     },
   });
+
+  type LiveSocket = NonNullable<ReturnType<typeof io.sockets.sockets.get>>;
+
+  // Rooms are in this process's memory (one API process), so the board's connections are read directly.
+  function followers(boardId: string): LiveSocket[] {
+    return [...(io.sockets.adapter.rooms.get(room(boardId)) ?? [])].flatMap((id) => io.sockets.sockets.get(id) ?? []);
+  }
+
+  /**
+   * Tells everyone on the board who else is there: a member once however many tabs they have, with the cards
+   * they have open. Member ids only, which the board the browser holds turns into names.
+   */
+  function sendPresence(boardId: string): void {
+    const sockets = followers(boardId);
+    const members = new Map<string, { userId: string; cardIds: Set<string> }>();
+    for (const socket of sockets) {
+      const { memberId, userId, cardId } = socket.data;
+      if (memberId === undefined) continue;
+      const entry = members.get(memberId) ?? { userId, cardIds: new Set<string>() };
+      if (cardId !== undefined) entry.cardIds.add(cardId);
+      members.set(memberId, entry);
+    }
+    for (const socket of sockets) {
+      socket.emit('presence', {
+        boardId,
+        members: [...members].map(([memberId, { userId, cardIds }]) => ({ memberId, cardIds: [...cardIds], you: userId === socket.data.userId })),
+      });
+    }
+  }
+
+  /** Stops following the board the socket follows, if any, and tells the ones left. */
+  async function unfollow(socket: LiveSocket): Promise<void> {
+    const { boardId } = socket.data;
+    if (boardId === undefined) return;
+    socket.data.boardId = undefined;
+    socket.data.memberId = undefined;
+    socket.data.cardId = undefined;
+    await socket.leave(room(boardId));
+    sendPresence(boardId);
+  }
 
   io.use(async (socket, next) => {
     const session = await readSessionFrom(prisma, sourceOf(socket.request));
@@ -89,24 +137,51 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [] as readonly
           socket.disconnect(true);
           return;
         }
-        for (const joined of socket.rooms) if (joined.startsWith('board:')) await socket.leave(joined);
+        await unfollow(socket);
         if (boardId === null) {
           answer({ ok: true });
           return;
         }
-        const visible = typeof boardId === 'string' && boardId.length <= 100
-          ? await prisma.board.count({ where: { id: boardId, ...memberOf(socket.data.userId) } })
-          : 0;
-        if (visible === 0) {
+        const member = isId(boardId)
+          ? await prisma.member.findFirst({ where: { boardId, userId: socket.data.userId }, select: { id: true } })
+          : null;
+        if (member === null) {
           answer({ ok: false, error: `No board with id ${String(boardId)}` });
           return;
         }
+        socket.data.boardId = boardId;
+        socket.data.memberId = member.id;
         await socket.join(room(boardId));
         answer({ ok: true });
+        sendPresence(boardId);
       } catch (error) {
         console.error(error);
         answer({ ok: false, error: 'The server could not follow the board' });
       }
+    });
+
+    // Only a card on the board the connection follows; anything else closes nothing and opens nothing.
+    socket.on('card:open', async (cardId) => {
+      const { boardId } = socket.data;
+      if (boardId === undefined) return;
+      try {
+        if (cardId === null) {
+          socket.data.cardId = undefined;
+        } else if (isId(cardId) && (await prisma.card.count({ where: { id: cardId, column: { boardId } } })) > 0) {
+          socket.data.cardId = cardId;
+        } else {
+          return;
+        }
+        // The board may have changed while the card was looked up.
+        if (socket.data.boardId === boardId) sendPresence(boardId);
+      } catch (error) {
+        console.error(error);
+      }
+    });
+
+    // The connection has left its rooms by now; the others on its board are told.
+    socket.on('disconnect', () => {
+      if (socket.data.boardId !== undefined) sendPresence(socket.data.boardId);
     });
   });
 
@@ -125,17 +200,13 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [] as readonly
     },
     boardDeleted(boardId, writer) {
       others(boardId, writer).emit('board:changed', { boardId });
-      io.in(room(boardId)).socketsLeave(room(boardId));
+      for (const socket of followers(boardId)) void unfollow(socket);
     },
     boardLeft(boardId, userId) {
-      void io.in(room(boardId)).fetchSockets().then((sockets) => {
-        for (const socket of sockets) if (socket.data.userId === userId) socket.leave(room(boardId));
-      });
+      for (const socket of followers(boardId)) if (socket.data.userId === userId) void unfollow(socket);
     },
     sessionEnded(sessionId) {
-      void io.fetchSockets().then((sockets) => {
-        for (const socket of sockets) if (socket.data.sessionId === sessionId) socket.disconnect(true);
-      });
+      for (const socket of io.sockets.sockets.values()) if (socket.data.sessionId === sessionId) socket.disconnect(true);
     },
   };
 

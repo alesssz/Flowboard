@@ -3,8 +3,10 @@
 import type { Board, Card, Column } from '@flowboard/shared';
 import { type MouseEvent, type PointerEvent, useEffect, useId, useRef } from 'react';
 import { useCanEdit } from './board-role.ts';
+import { useBoardPresence, useLiveCard } from '../live.ts';
 import { CardComments } from './CardComments.tsx';
 import { CardDescriptionField, CardDetails, CardTitleField, DeleteCard } from './CardFields.tsx';
+import { Presence } from './Presence.tsx';
 import './CardDialog.css';
 
 interface CardDialogProps {
@@ -33,6 +35,8 @@ export function CardDialog({ board, card, column, onClose, onDeleted }: CardDial
   const commentsId = useId();
   const now = new Date();
   const canEdit = useCanEdit();
+  useLiveCard(card.id);
+  const onThisCard = useBoardPresence(board.id).filter((member) => member.cardIds.includes(card.id));
 
   // showModal(), not the open attribute: it makes the rest of the page inert, closes on Escape
   // and shows ::backdrop. The check skips StrictMode's second run, as showModal() on an open dialog throws.
@@ -88,6 +92,11 @@ export function CardDialog({ board, card, column, onClose, onDeleted }: CardDial
             <path d="M4 4l8 8M12 4l-8 8" />
           </svg>
         </button>
+
+        {/* Beside Close, over the details column. */}
+        <div className="card-dialog__presence">
+          <Presence members={board.members} present={onThisCard} label="Also on this card" alignEnd />
+        </div>
 
         <div className="card-dialog__title">
           <CardTitleField boardId={board.id} card={card} column={column} titleId={titleId} />

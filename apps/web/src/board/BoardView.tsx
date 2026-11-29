@@ -28,8 +28,9 @@ import { BoardCard } from './BoardCard.tsx';
 import { moveCardInBoard } from './board-cache.ts';
 import { BoardColumn, ColumnOverlay, type DragItem } from './BoardColumn.tsx';
 import { BoardMenu } from './BoardMenu.tsx';
-import { useLiveBoard } from '../live.ts';
+import { useBoardPresence, useLiveBoard } from '../live.ts';
 import { BoardRoleContext } from './board-role.ts';
+import { Presence } from './Presence.tsx';
 import { BoardTitle } from './BoardTitle.tsx';
 import { CardDialog, type DeletedCardPlace } from './CardDialog.tsx';
 import { ColumnsPanel } from './ColumnsPanel.tsx';
@@ -62,6 +63,7 @@ export function BoardView({ board }: BoardViewProps) {
   const [openCardId, setOpenCardId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   useLiveBoard(board.id);
+  const present = useBoardPresence(board.id);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dropped, setDropped] = useState<Dropped | null>(null);
   const droppedAt = useRef(0);
@@ -217,6 +219,7 @@ export function BoardView({ board }: BoardViewProps) {
               </p>
             )}
             {board.role === 'viewer' && <p className="board__view-only">View only</p>}
+          <Presence members={board.members} present={present} label="Also on this board" />
           </div>
           <div className="board__tools">
             <ColumnsPanel

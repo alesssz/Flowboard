@@ -1,7 +1,8 @@
-// Live updates through real connections: who may connect and follow a board, and which writes tell whom.
+// Live updates through real connections: who may connect and follow a board, which writes tell whom, and who
+// else is on a board.
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { type LiveClientEvents, type LiveServerEvents, liveSocketHeader, liveSocketPath } from '@flowboard/shared';
+import { type LiveClientEvents, type LiveServerEvents, liveSocketHeader, liveSocketPath, type PresentMember } from '@flowboard/shared';
 import { io, type Socket } from 'socket.io-client';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -62,6 +63,25 @@ function nextNotice(client: Client, event: keyof LiveServerEvents, ms = 1000): P
     });
   });
 }
+
+/** The first presence the client is told of that passes `test`, within two seconds, or 'none'. */
+function presenceWhere(client: Client, test: (members: PresentMember[]) => boolean, ms = 2000): Promise<PresentMember[] | 'none'> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      client.off('presence', listener);
+      resolve('none');
+    }, ms);
+    function listener({ members }: { members: PresentMember[] }) {
+      if (!test(members)) return;
+      clearTimeout(timer);
+      client.off('presence', listener);
+      resolve(members);
+    }
+    client.on('presence', listener);
+  });
+}
+
+const byMember = (members: PresentMember[] | 'none') => (members === 'none' ? members : [...members].sort((a, b) => a.memberId.localeCompare(b.memberId)));
 
 /** The board, with Alex Moreno given an account and the editor role: someone else following it. */
 async function boardWithAlex() {
@@ -201,5 +221,70 @@ describe('signing out', () => {
 
     await closed;
     expect(client.connected).toBe(false);
+  });
+});
+
+describe('presence', () => {
+  it('tells everyone on the board who is there, once per member however many tabs, and which one is them', async () => {
+    const { board, members, alex } = await boardWithAlex();
+    const robinTabs = [await asRobin(), await asRobin()];
+    for (const tab of robinTabs) await tab.emitWithAck('board:watch', board.id);
+    const alexClient = await connect({ Cookie: alex.cookie });
+    const seen = presenceWhere(alexClient, (present) => present.length === 2);
+
+    await alexClient.emitWithAck('board:watch', board.id);
+
+    expect(byMember(await seen)).toEqual(
+      byMember([
+        { memberId: members.robin.id, cardIds: [], you: false },
+        { memberId: members.alex.id, cardIds: [], you: true },
+      ]),
+    );
+  });
+
+  it('shows the card each one has open, and only a card of the board followed', async () => {
+    const { board, cards, members, alex } = await boardWithAlex();
+    const other = await createBoard(prisma, 'Other');
+    const robin = await asRobin();
+    const alexClient = await connect({ Cookie: alex.cookie });
+    await robin.emitWithAck('board:watch', board.id);
+    await alexClient.emitWithAck('board:watch', board.id);
+    const robinOf = (present: PresentMember[]) => present.find((member) => member.memberId === members.robin.id);
+
+    const opened = presenceWhere(alexClient, (present) => robinOf(present)?.cardIds.length === 1);
+    robin.emit('card:open', cards.first.id);
+    expect(robinOf((await opened) as PresentMember[])?.cardIds).toEqual([cards.first.id]);
+
+    const foreign = presenceWhere(alexClient, (present) => robinOf(present)?.cardIds[0] === other.cards.first.id, 500);
+    robin.emit('card:open', other.cards.first.id);
+    expect(await foreign).toBe('none');
+
+    const closed = presenceWhere(alexClient, (present) => robinOf(present)?.cardIds.length === 0);
+    robin.emit('card:open', null);
+    expect(await closed).not.toBe('none');
+  });
+
+  it('takes away whoever closes, follows another board, or is removed', async () => {
+    const { board, members, alex } = await boardWithAlex();
+    const robin = await asRobin();
+    await robin.emitWithAck('board:watch', board.id);
+    const only = (memberId: string) => (present: PresentMember[]) => present.length === 1 && present[0]?.memberId === memberId;
+
+    const alexTab = await connect({ Cookie: alex.cookie });
+    await alexTab.emitWithAck('board:watch', board.id);
+    const afterClosing = presenceWhere(robin, only(members.robin.id));
+    alexTab.close();
+    expect(await afterClosing).not.toBe('none');
+
+    const alexOther = await connect({ Cookie: alex.cookie });
+    await alexOther.emitWithAck('board:watch', board.id);
+    const afterSwitching = presenceWhere(robin, only(members.robin.id));
+    await alexOther.emitWithAck('board:watch', null);
+    expect(await afterSwitching).not.toBe('none');
+
+    await alexOther.emitWithAck('board:watch', board.id);
+    const afterRemoval = presenceWhere(robin, only(members.robin.id));
+    await api.delete(`/api/members/${members.alex.id}`).set('Cookie', memberCookie);
+    expect(await afterRemoval).not.toBe('none');
   });
 });

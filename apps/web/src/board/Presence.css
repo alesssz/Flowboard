@@ -1,0 +1,38 @@
+/* Overlapping avatars, each ringed in the page's colour so the edges stay apart; the tooltip on hover. */
+
+.presence {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+
+.presence__avatars {
+  display: flex;
+  align-items: center;
+}
+
+.presence__avatar {
+  display: inline-grid;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--presence-ring, var(--color-bg));
+}
+
+.presence__avatar + .presence__avatar,
+.presence__avatar + .presence__more {
+  margin-left: -7px;
+}
+
+.presence__more {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  background: var(--palette-gray-soft);
+  box-shadow: 0 0 0 2px var(--presence-ring, var(--color-bg));
+}
