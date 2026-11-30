@@ -46,6 +46,10 @@ Before the tests, [src/global-setup.ts](src/global-setup.ts) applies the migrati
 - **Locators read the page as a screen reader does**: `getByRole` with the accessible name, `getByLabel`. A test that cannot find a control by its name has found a gap in the app's accessibility.
 - **Wait for what the page shows, never for time.** A checkbox that shows what the API last returned is checked once the save is done, so a test clicks it and waits for `toBeChecked`. A keyboard drag waits for its grip to be pressed, then for the place announced to screen readers, before the next key.
 
+## Screenshots
+
+`pnpm screenshots` (or `make screenshots`) takes the README's pictures again, in `docs/images/`: [screenshots.config.ts](screenshots.config.ts) runs [screenshots/readme.spec.ts](screenshots/readme.spec.ts) on the same servers and database, prepared by [src/seed-setup.ts](src/seed-setup.ts): the tests' setup, then the seed's sample board and demo account, so the pictures always show the same board, its dates counted from the day they are taken. Marco Bianchi, a member of the board with no account in the seed, is given one and opens the board and a card, so the pictures show presence. In the dark theme, on a desktop (1360 × 820) and on an iPhone 15's screen, both at twice the pixels. Run it after a change that alters what they show.
+
 ## Known noise
 
 `[Web] [vite] ws proxy error: read ECONNRESET` can appear in the output: a page reloaded or closed by a test cut its live connection before closing it, and Vite's proxy logs it. The app closes the connection itself when a page is left (`pagehide`), which keeps it rare; it fails nothing.

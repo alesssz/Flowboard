@@ -11,6 +11,7 @@
     "lint": "pnpm --recursive run lint",
     "test": "pnpm --recursive run test",
     "test:e2e": "pnpm --filter @flowboard/e2e test:e2e",
+    "screenshots": "pnpm --filter @flowboard/e2e screenshots",
     "check": "pnpm typecheck && pnpm lint && pnpm build",
     "db:up": "docker compose up --detach --wait db",
     "db:down": "docker compose down",

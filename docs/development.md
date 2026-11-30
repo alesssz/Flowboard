@@ -1,0 +1,164 @@
+# Development
+
+Running Flowboard on a computer of one's own, and working on it: the stack, setup, the local services, the scripts, the Makefile, known problems and the conventions. What Flowboard does and the choices behind it: the [README](../README.md).
+
+## Contents
+
+- [Repository layout](#repository-layout)
+- [Stack](#stack)
+  - [Architecture](#architecture)
+- [Getting started](#getting-started)
+- [Scripts](#scripts)
+  - [Makefile](#makefile)
+- [Troubleshooting](#troubleshooting)
+- [Conventions](#conventions)
+
+## Repository layout
+
+```
+Flowboard/
+├── apps/
+│   ├── web/                React single-page app (@flowboard/web)  → apps/web/README.md
+│   └── api/                Express REST API (@flowboard/api)       → apps/api/README.md
+├── packages/
+│   └── shared/             Types shared by both apps (@flowboard/shared)  → packages/shared/README.md
+├── e2e/                    End-to-end tests with Playwright (@flowboard/e2e)  → e2e/README.md
+├── docs/                   Developer documentation
+├── scripts/                Repository tooling (merge, GitHub settings check, make help and clean)
+├── .github/                CI and audit workflows, shared setup action, Dependabot
+├── .githooks/              Git hooks (commit identity check)
+├── compose.yaml            Development PostgreSQL (Docker)
+├── Makefile                Shortcuts for the scripts, plus setup, database, Git and cleanup steps
+├── package.json            Workspace-wide scripts
+└── pnpm-workspace.yaml     Workspace definition, allowed install scripts, version overrides, skipped advisories
+```
+
+## Stack
+
+| Area | Technology | Why |
+|---|---|---|
+| Language | [TypeScript](https://www.typescriptlang.org/) 6, `strict` | One language and shared types across the web app and the API |
+| Web app | [React](https://react.dev/) 19 | The board's libraries: dnd-kit for drag and drop, TanStack Query for optimistic updates |
+| Server state | [TanStack Query](https://tanstack.com/query) 5 | Caching, retries and background refresh of API data; each write's answer updates the cached board; moves are optimistic |
+| Drag and drop | [dnd-kit](https://dndkit.com/) 6 (`core`, `sortable`) | Sortable lists across containers, mouse, touch and keyboard sensors, screen-reader announcements |
+| Live updates | [Socket.IO](https://socket.io/) 4 | A connection per tab on the API's own server; after a write, the others on the board get a notice and read again, reconnecting by themselves |
+| Build tool | [Vite](https://vite.dev/) 8 | Its dev proxy gives the app and the API one origin; a static production build |
+| API | [Node.js](https://nodejs.org/) 24 LTS + [Express](https://expressjs.com/) 5 | Minimal, well-understood HTTP layer; Express 5 forwards async errors natively |
+| Database | [PostgreSQL](https://www.postgresql.org/) 18, in Docker for development | Relational data (boards own columns, columns own cards) with constraints and cascades |
+| ORM | [Prisma](https://www.prisma.io/) 7 | Schema-first models, generated migrations, query results typed from the schema |
+| Validation | [Zod](https://zod.dev/) 4, in `@flowboard/shared` | Request bodies checked at runtime by the API; their TypeScript types derived from the same schemas |
+| Dev runner | [tsx](https://tsx.is/) | Runs the API's TypeScript directly, restarting on change |
+| Tests | [Vitest](https://vitest.dev/) 5 + [Supertest](https://github.com/forwardemail/supertest) | The API tested through HTTP against a PostgreSQL database of its own, and the web app's logic in Node; Vitest runs TypeScript and ESM as they are |
+| End-to-end tests | [Playwright](https://playwright.dev/) 1 | The web app in Chromium and WebKit, desktop and phone, against an API and a database of their own; locators by role and accessible name |
+| Package manager | [pnpm](https://pnpm.io/) workspaces | One lockfile, strict dependency resolution, internal packages without publishing |
+
+### Architecture
+
+```
+                                      development
+┌─────────┐ /api, WebSocket ┌─────────────────┐ /api, WebSocket ┌──────────────────────┐ Prisma ┌────────────┐
+│ Browser │ ──────────────▶ │ Vite dev server │ ──────────────▶ │ Express + Socket.IO  │ ─────▶ │ PostgreSQL │
+│         │ ◀────────────── │      :5873      │ ◀────────────── │        :3700         │ ◀───── │   :6132    │
+└─────────┘                 └─────────────────┘                 └──────────────────────┘        └────────────┘
+                              serves apps/web                          apps/api              Docker, compose.yaml
+```
+
+The API is the only process that talks to the database, and it answers with the shared types, never database rows: positions and foreign keys stay on the server. After each write it tells the others on the board through Socket.IO, and their browsers read again.
+
+## Getting started
+
+**Prerequisites:** Node.js 24 (`.nvmrc`), pnpm 12+ (the exact version is pinned in `package.json` and fetched automatically), Git, Docker with Compose v2 for the development database (Docker Desktop on Windows and macOS). Optional: [GitHub CLI](https://cli.github.com), for `pnpm github:check` and `pnpm merge:main`; GNU Make, for the [Makefile](#makefile) (Windows: `winget install ezwinports.make`; macOS: included in the Command Line Tools, `xcode-select --install`). Commands are written for PowerShell; in bash or zsh they are the same, except environment variables (`PORT=3701 pnpm dev` instead of `$env:PORT=3701`).
+
+```powershell
+pnpm install                                  # every package, from the single lockfile
+git config core.hooksPath .githooks           # once per clone: enables the commit identity check
+cp apps/api/.env.example apps/api/.env        # once per clone: the API's settings (DATABASE_URL)
+pnpm db:up                                    # PostgreSQL in Docker, waiting until it accepts connections
+pnpm db:migrate                               # creates the tables
+pnpm db:seed                                  # the sample board and the demo account
+pnpm dev                                      # web app and API together, with reload on change
+```
+
+With Make: `make setup`, the `cp` line, `make db-up db-migrate db-seed`, then `make dev`.
+
+Open http://localhost:5873 and sign in with the seed's demo account, `demo@flowboard.local` and the password `flowboard` (development data only), or create an account (the **Create account** tab): the header reads **API online** when both sides are up, and the board loads from the database.
+
+Later sessions: `pnpm db:up`, then `pnpm dev`. The container has no restart policy, so it is down after Docker or the computer restarts; its data stays in the `db-data` volume until `docker compose down --volumes`. After pulling a new migration: `pnpm db:migrate`. Seeding again replaces every board with the sample board, its due dates counted from that day.
+
+| Service | Address |
+|---|---|
+| Web app (Vite) | http://localhost:5873 |
+| API (Express) | http://localhost:3700 |
+| Health check | http://localhost:3700/api/health |
+| PostgreSQL | `localhost:6132`, database, user and password `flowboard` (development only, bound to localhost) |
+| Prisma Studio | http://localhost:6255, while `pnpm db:studio` runs |
+
+The ports are Vite's, Express's, PostgreSQL's and Prisma Studio's usual ones plus 700, so Flowboard runs beside other projects left on 5173, 3000, 5432 and 5555. Any PostgreSQL client reaches the database with the details above; table names are the Prisma model names, quoted in SQL (`SELECT * FROM "Card"`).
+
+## Scripts
+
+Run from the repository root. `dev`, `build`, `typecheck`, `lint` and `test` run the script of the same name in every package that defines it; the `db:` scripts work on the development database.
+
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Starts the web app and the API in parallel, reloading on change (transpile only, no type-checking) |
+| `pnpm build` | Type-checks and builds every package for production |
+| `pnpm typecheck` | Type-checks every package |
+| `pnpm lint` | Runs ESLint (web app for now) |
+| `pnpm test` | Runs the API's tests on their own database, `flowboard_test`, created on the first run (PostgreSQL must be up, `pnpm db:up`), and the web app's unit tests |
+| `pnpm test:e2e` | Runs the end-to-end tests ([e2e/README.md](../e2e/README.md)): starts an API on 3701 and the web app on 5874, on their own database, `flowboard_e2e`, beside a running `pnpm dev`; PostgreSQL must be up, and the browsers installed once |
+| `pnpm screenshots` | Takes the README's screenshots again (`docs/images/`): the seed's sample board, in the dark theme, on a desktop and a phone, from the end-to-end tests' servers and database ([e2e/README.md](../e2e/README.md#screenshots)) |
+| `pnpm check` | The CI's checks: type-check, lint, build |
+| `pnpm db:up` | Starts PostgreSQL in Docker (`compose.yaml`) and waits until it accepts connections |
+| `pnpm db:down` | Stops and removes the container; the data stays in its volume |
+| `pnpm db:migrate` | Applies pending migrations; after a change to `apps/api/prisma/schema.prisma`, first creates one (`pnpm db:migrate --name add-card-cover`) |
+| `pnpm db:seed` | Replaces every board with the sample board, and creates the demo account or resets its name and password |
+| `pnpm db:reset` | Drops every table, applies every migration and seeds (asks first) |
+| `pnpm db:studio` | Opens Prisma Studio on http://localhost:6255: the data by model, with relations and enums, editable |
+| `pnpm audit` | Checks every dependency against the advisory database |
+| `pnpm github:check` | Compares the repository's GitHub settings with the ones decided (needs [GitHub CLI](https://cli.github.com)) |
+| `pnpm merge:main` | Merges the current branch into `main` through a pull request, once CI passes ([docs/ci-and-security.md](ci-and-security.md#merging)) |
+
+One package only: `pnpm --filter @flowboard/api dev`.
+
+### Makefile
+
+`make help` (or `make` alone) lists every target. Most are the scripts above under the same name, with `-` for `:` (`make dev`, `make check`, `make db-up`…); the others:
+
+| Command | What it does |
+|---|---|
+| `make setup` | New clone: `pnpm install` and `git config core.hooksPath .githooks` |
+| `make urls` | The local addresses |
+| `make dev-web` · `make dev-api` | One app only |
+| `make db-migrate name=add-card-cover` | `pnpm db:migrate --name add-card-cover`; without `name`, applies the pending migrations |
+| `make branch name=feat/board-ui` | New branch from an up-to-date `main` |
+| `make sync` | Back to `main`, updated from GitHub, branches deleted there forgotten (`fetch --prune`) |
+| `make push` | Pushes the current branch, setting its upstream the first time |
+| `make merge` | `pnpm merge:main`; `yes=1` adds `--yes`, `checks=0` adds `--no-checks` |
+| `make clean` · `make clean-all` | Removes every package's `dist/`; `clean-all` also every `node_modules` (then `make install`) |
+
+It runs from PowerShell, Git Bash and zsh alike. Options are passed as variables (`name=…`, `yes=1`), not as flags.
+
+## Troubleshooting
+
+| Problem | Solution |
+|---|---|
+| PowerShell: `pnpm.ps1 cannot be loaded because running scripts is disabled on this system` | Windows' default execution policy blocks the `pnpm.ps1` shim. Once per user: `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` |
+| `ERR_PNPM_IGNORED_BUILDS` after adding a dependency | pnpm blocked its install script. Review it with `pnpm approve-builds` (select with Space) and commit the `allowBuilds` entry it writes to `pnpm-workspace.yaml`, or leave it blocked |
+| `Cannot start the server on 127.0.0.1 port 3700: listen EADDRINUSE` | Another process holds the port, usually a forgotten `pnpm dev`. Stop it, or run the API elsewhere (`$env:PORT=3701`) and change the proxy `target` in `apps/web/vite.config.ts` to match |
+| `Error: Port 5873 is already in use` | Another Vite dev server is running (`strictPort` stops instead of moving to 5874). Stop it |
+| The header shows **API offline** | The API is not running or crashed: check the `apps/api` lines in the `pnpm dev` output, or start it alone with `pnpm --filter @flowboard/api dev`. The badge retries on its own (after 1 s, doubling up to 30 s); **Retry** checks at once |
+| `[vite] http proxy error: /api/health` with `ECONNREFUSED 127.0.0.1:3700` when `pnpm dev` starts | Harmless: an open tab reloaded before the API was listening. The badge reconnects on its own; Vite logs every failed proxy request and has no option to silence it |
+| The API exits at once with `DATABASE_URL is not set`, or `pnpm db:migrate` fails with `The datasource.url property is required in your Prisma config file` | `apps/api/.env` is missing or has no `DATABASE_URL` line: copy `apps/api/.env.example` to it |
+| The board reads **Cannot load the boards**, and the API logs `Can't reach database server at localhost:6132` | PostgreSQL is not running: start Docker, then `pnpm db:up`. The board shows the error after the request's 3 retries; **Try again** asks once more |
+| macOS, Linux: `pnpm check`, `pnpm typecheck`, `pnpm build` or `make merge` stops after `Prisma schema loaded from prisma/schema.prisma.` and never ends | A `prisma generate` without `--no-hints` asked a question (Prisma's agent skills offer) that pnpm does not show, and the system stopped it while it waited for the keyboard. The API's scripts pass the flag; a new script calling `prisma generate` needs it too. Ctrl+C leaves the stopped processes behind (`T` in `ps -o pid,stat,command`): end them with `kill -9 <pid>` |
+| In the browser's Network tab every `/api` request appears twice, the first one canceled | Development only, and expected: React's StrictMode mounts each component, unmounts it and mounts it again, and the unmount cancels the request it started (TanStack Query and the API status badge abort what is no longer used). The production build sends each request once |
+| `pnpm dev` works but `pnpm typecheck` or CI fails | `pnpm dev` only strips types (tsx, Vite). Type errors show in the editor and in `pnpm typecheck` |
+| `pre-commit: refused, identity is '…'` | The commit identity is not the GitHub noreply address: set it for this clone with `git config user.email "<id>+<user>@users.noreply.github.com"` |
+
+## Conventions
+
+- TypeScript `strict` with `noUncheckedIndexedAccess`, `verbatimModuleSyntax` and `erasableSyntaxOnly` (string-literal unions instead of enums).
+- Every API route lives under `/api`, and every response with a body, errors included, is JSON; a `DELETE` answers `204` with none.
+- Request bodies are validated by the API against Zod schemas in `@flowboard/shared`; an invalid one is a `400` naming each wrong field.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).

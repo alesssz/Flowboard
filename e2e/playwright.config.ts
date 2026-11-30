@@ -1,7 +1,8 @@
 // Playwright: the web app in Chromium and WebKit, on a desktop and a phone, against an API and a database of
-// their own (e2e/src/env.ts), started here and stopped at the end, so a running `pnpm dev` is left alone.
+// their own (src/env.ts, src/servers.ts), started here and stopped at the end, so a running `pnpm dev` is left alone.
 import { defineConfig, devices } from '@playwright/test';
-import { apiPort, databaseUrl, webPort, webUrl } from './src/env.ts';
+import { webUrl } from './src/env.ts';
+import { webServers } from './src/servers.ts';
 
 const ci = process.env.CI !== undefined;
 
@@ -24,23 +25,5 @@ export default defineConfig({
     { name: 'chromium-phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ },
     { name: 'webkit-phone', use: { ...devices['iPhone 15'] }, grep: /@phone/ },
   ],
-  webServer: [
-    {
-      name: 'API',
-      // The API's sources through tsx, as `pnpm dev` runs them, without its .env: only what is set here.
-      command: 'pnpm exec prisma generate --no-hints && pnpm exec tsx src/index.ts',
-      cwd: '../apps/api',
-      env: { PORT: String(apiPort), DATABASE_URL: databaseUrl },
-      url: `http://127.0.0.1:${apiPort}/api/health`,
-      timeout: 60_000,
-    },
-    {
-      name: 'Web',
-      command: `pnpm exec vite --port ${webPort}`,
-      cwd: '../apps/web',
-      env: { API_PORT: String(apiPort) },
-      url: webUrl,
-      timeout: 60_000,
-    },
-  ],
+  webServer: webServers,
 });

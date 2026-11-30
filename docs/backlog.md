@@ -2,7 +2,7 @@
 
 Work that is known and waiting: bugs, interface fixes, features, API and data changes, tooling, docs. One entry per point, each small enough to be picked up and finished on its own, with what is wrong (or missing), where, the options and the one recommended.
 
-The README's [Roadmap](../README.md#roadmap) lists the directions; a direction becomes entries here once it is cut into pieces that can be done one at a time.
+The [Roadmap](#roadmap), at the end, lists the directions; a direction becomes entries here once it is cut into pieces that can be done one at a time.
 
 ## Contents
 
@@ -12,8 +12,7 @@ The README's [Roadmap](../README.md#roadmap) lists the directions; a direction b
   - [OPS-1 Resetting the data covers neither file storage nor production](#ops-1-resetting-the-data-covers-neither-file-storage-nor-production)
   - [OPS-2 A sign-in test runs close to Vitest's time limit](#ops-2-a-sign-in-test-runs-close-to-vitests-time-limit)
   - [OPS-3 Flowboard cannot be deployed yet](#ops-3-flowboard-cannot-be-deployed-yet)
-- [Documentation (DOCS)](#documentation-docs)
-  - [DOCS-1 The README is a setup guide, not yet the project's showcase](#docs-1-the-readme-is-a-setup-guide-not-yet-the-projects-showcase)
+- [Roadmap](#roadmap)
 
 ## How this page works
 
@@ -107,18 +106,43 @@ For the platform: **Render** (a Docker service with managed PostgreSQL on a priv
 
 Done when the image runs locally as deployed, its tests (the pages, their caching and policy, the proxy rules) pass, and the app is online over HTTPS only, deployed from `main`, with the security page's production items closed.
 
-## Documentation (DOCS)
+## Roadmap
 
-### DOCS-1 The README is a setup guide, not yet the project's showcase
+The directions, done and to come; the entries above are the next pieces of them.
 
-**Priority:** low · **Kind:** docs · **Found:** 2026-11-15
+**Usable board**
+- [x] pnpm workspace with a Vite + React web app and an Express API
+- [x] CI (types, lint, build, API tests), weekly dependency audit, repository security settings
+- [x] Board layout: coloured column lanes, cards with labels, due dates, assignees and comment counts
+- [x] Card detail: full description and comments
+- [x] Read API for boards and comments, on PostgreSQL with Prisma; the web app loads it with TanStack Query
+- [x] Card editing: add, edit in place (title, description, due date, labels, assignees), delete
+- [x] Column editing: add, rename, recolour, delete
+- [x] Label editing, from a card's labels: create, rename, recolour, delete
+- [x] Completed cards: a checkbox before the title; a completed card is never overdue
+- [x] Boards: create (with starter columns), rename, delete, switch; the open board in the address
+- [x] Comments: written by the signed-in member, edited or deleted by their author
+- [x] Shared types (`@flowboard/shared`)
+- [x] Request validation with Zod, in the shared package
+- [x] Drag and drop of cards and columns (dnd-kit), mouse, touch and keyboard, with optimistic updates (TanStack Query)
+- [x] API tests: every route through HTTP, on a test database, locally and in CI (Vitest, Supertest)
+- [x] Web app tests: unit tests of its logic (Vitest), and the end-to-end tests below
 
-**What is wrong.** The README opens with the status and then setup material: layout, getting started, scripts, troubleshooting. A visitor sees how to run the project before seeing what it does. The showcase shape puts first a centred header (logo, name, one line, CI badge), screenshots (three phone screens and one desktop, dark theme, from a demo account), the features, the engineering highlights (each a constraint and the choice it led to) and the stack with an architecture sketch; then a short quick start, the docs and the status.
+**Collaboration**
+- [x] Accounts and sign-in, with a session cookie ([security](security.md#accounts)); each account reaches only the boards it is a member of
+- [x] Live updates (Socket.IO): a change shows at once to the others on the board
+- [x] Presence: who else is on the board, and on which card
+- [x] Board roles: owner (members, title, deletion), editor (columns, cards, labels), viewer (reads and comments)
+- [x] Inviting members, with a single-use link
+- [ ] Concurrent editing of card descriptions (Yjs)
 
-**Where.** `README.md`; the setup, scripts and troubleshooting sections move to `docs/`.
+**Production**
+- [ ] Docker Compose for the whole stack (on hold: [OPS-3](#ops-3-flowboard-cannot-be-deployed-yet))
+- [ ] Online deployment, with continuous deployment from `main` (on hold, as above)
+- [x] End-to-end tests (Playwright): the main paths in Chromium and WebKit, desktop and phone
 
-**Options.**
-- A) Now: move the setup material to `docs/` and add the highlights, without screenshots.
-- B) Once the board is usable: the whole rewrite at once, screenshots included.
-
-**Recommended.** B: until the board exists there is nothing to show, and moving the setup twice is wasted work. Done when the README follows the shape above and every section it dropped has a home in `docs/`.
+**Later**
+- [ ] Due-date reminders (BullMQ + Redis)
+- [ ] Attachments on S3-compatible storage
+- [ ] Undo/redo, offline use (PWA), virtualised long columns
+- [ ] AI assistant that drafts cards

@@ -81,6 +81,9 @@ test: ## API tests, on their own database (flowboard_test; PostgreSQL must be up
 e2e: ## End-to-end tests in Chromium and WebKit, on their own API, web app and database (flowboard_e2e); PostgreSQL must be up
 	$(PNPM) test:e2e
 
+screenshots: ## Take the README's screenshots again (docs/images/), on the end-to-end tests' servers and database
+	$(PNPM) screenshots
+
 check: ## The CI's checks: type-check, lint, build; run before a commit
 	$(PNPM) check
 
