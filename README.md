@@ -9,7 +9,7 @@ React and TypeScript in the browser, Node.js and TypeScript on the server, in a 
 
 ## Status
 
-🚧 **Early development.** The web app opens on a sign-in page (accounts with a session cookie), then shows the account's boards from the API, which stores them in PostgreSQL. Boards are created, renamed and deleted, the open one in the address; columns can be added, renamed, recoloured and deleted, and cards added, edited in place (title, description, due date, labels, assignees), marked completed and deleted; members comment on cards, and edit or delete their own comments; the board's labels are created, renamed, recoloured and deleted from a card's labels. Cards and columns move by drag and drop, with the mouse, touch or the keyboard. The API's routes are covered by integration tests. Each account reaches only the boards it is a member of, with a role on each: owner, editor or viewer; owners invite people with single-use links. A change made by one person shows at once to the others on the board, who see each other there and on the card they have open (Socket.IO). The main paths run as end-to-end tests in Chromium and WebKit, on a desktop and a phone, and the web app's logic has unit tests. Next: the whole stack in Docker Compose, then online. See the [roadmap](#roadmap).
+🚧 **Early development.** The web app opens on a sign-in page (accounts with a session cookie), then shows the account's boards from the API, which stores them in PostgreSQL. Boards are created, renamed and deleted, the open one in the address; columns can be added, renamed, recoloured and deleted, and cards added, edited in place (title, description, due date, labels, assignees), marked completed and deleted; members comment on cards, and edit or delete their own comments; the board's labels are created, renamed, recoloured and deleted from a card's labels. Cards and columns move by drag and drop, with the mouse, touch or the keyboard. The API's routes are covered by integration tests. Each account reaches only the boards it is a member of, with a role on each: owner, editor or viewer; owners invite people with single-use links. A change made by one person shows at once to the others on the board, who see each other there and on the card they have open (Socket.IO). The main paths run as end-to-end tests in Chromium and WebKit, on a desktop and a phone, and the web app's logic has unit tests. Putting it online is on hold; what was decided for it is in the [backlog](docs/backlog.md#ops-3-flowboard-cannot-be-deployed-yet). See the [roadmap](#roadmap).
 
 **This repository.** A personal project, in development and not deployed, made public to be read. There is no licence: the code can be read and studied, but all rights are reserved, so it may not be reused or redistributed without permission. Contributions are not expected for now; a security problem is reported privately, as [SECURITY.md](SECURITY.md) explains.
 
@@ -215,8 +215,8 @@ The directions; the points ready to be picked up are in [docs/backlog.md](docs/b
 - [ ] Concurrent editing of card descriptions (Yjs)
 
 **Production**
-- [ ] Docker Compose for the whole stack
-- [ ] Online deployment, with continuous deployment from `main`
+- [ ] Docker Compose for the whole stack (on hold: [backlog](docs/backlog.md#ops-3-flowboard-cannot-be-deployed-yet))
+- [ ] Online deployment, with continuous deployment from `main` (on hold, as above)
 - [x] End-to-end tests (Playwright): the main paths in Chromium and WebKit, desktop and phone
 
 **Later**

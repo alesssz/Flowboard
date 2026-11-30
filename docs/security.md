@@ -82,7 +82,7 @@ The session cookie is `Secure`, with the `__Host-` prefix, unless the API is rea
 
 - **Account management**: changing the password (ending the account's other sessions), resetting a forgotten one, verifying the email, deleting the account.
 - **Rate limiting** beyond sign-up and sign-in: none yet on the other routes.
-- **Production** (Roadmap: Production):
+- **Production** (Roadmap: Production; on hold, with what was decided for it in the [backlog](backlog.md#ops-3-flowboard-cannot-be-deployed-yet)):
   - HTTPS only, with HSTS;
   - a Content Security Policy for the web app's pages;
   - secrets in the platform, never in the image;
