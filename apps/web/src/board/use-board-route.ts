@@ -51,16 +51,31 @@ export function takeFocusRequest(): boolean {
   return requested;
 }
 
-function readBoardId(): string | null {
-  const { pathname } = window.location;
+/** The board id in a path, /boards/<id>, or null for any other. */
+export function boardIdOf(pathname: string): string | null {
   if (!pathname.startsWith(PREFIX)) return null;
-  const id = decodeURIComponent(pathname.slice(PREFIX.length));
-  return id === '' ? null : id;
+  const raw = pathname.slice(PREFIX.length);
+  if (raw === '') return null;
+  // A malformed escape (%E0%A4%A) would make decodeURIComponent throw, and the page with it: kept as it is, it
+  // names no board of the user's, as any unknown id.
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** The invitation token in an address, /invite#<token>, or null for any other. */
+export function inviteTokenOf(pathname: string, hash: string): string | null {
+  return pathname === INVITE_PATH && hash.length > 1 ? hash.slice(1) : null;
+}
+
+function readBoardId(): string | null {
+  return boardIdOf(window.location.pathname);
 }
 
 function readInviteToken(): string | null {
-  const { pathname, hash } = window.location;
-  return pathname === INVITE_PATH && hash.length > 1 ? hash.slice(1) : null;
+  return inviteTokenOf(window.location.pathname, window.location.hash);
 }
 
 function subscribe(onChange: () => void): () => void {

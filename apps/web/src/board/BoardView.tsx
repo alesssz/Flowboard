@@ -12,7 +12,6 @@ import {
   type DragOverEvent,
   DragOverlay,
   type DragStartEvent,
-  type KeyboardCoordinateGetter,
   KeyboardSensor,
   MouseSensor,
   type Over,
@@ -21,7 +20,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { arrayMove, horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
+import { arrayMove, horizontalListSortingStrategy, SortableContext } from '@dnd-kit/sortable';
 import type { Board, Card, Column } from '@flowboard/shared';
 import { useEffect, useId, useRef, useState } from 'react';
 import { BoardCard } from './BoardCard.tsx';
@@ -33,6 +32,7 @@ import { BoardRoleContext } from './board-role.ts';
 import { Presence } from './Presence.tsx';
 import { BoardTitle } from './BoardTitle.tsx';
 import { CardDialog, type DeletedCardPlace } from './CardDialog.tsx';
+import { keyboardCoordinates } from './keyboard-move.ts';
 import { ColumnsPanel } from './ColumnsPanel.tsx';
 import { useMoveCard, useMoveColumn } from './move-mutations.ts';
 import { useHiddenColumns } from './use-hidden-columns.ts';
@@ -316,31 +316,6 @@ const detectCollisions: CollisionDetection = (args) => {
   const underPointer = pointerWithin(args);
   if (underPointer.length > 0) return [underPointer.find((collision) => typeOf(collision.id) === 'card') ?? underPointer[0]!];
   return closestCorners(args);
-};
-
-// With a card lifted, Left and Right take it to the next column, at about the same height; Up and Down,
-// and everything with a column lifted, are dnd-kit's sortable steps.
-const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
-  const { active, collisionRect, droppableContainers, droppableRects } = args.context;
-  const step = event.code === 'ArrowLeft' ? -1 : event.code === 'ArrowRight' ? 1 : 0;
-  if (step === 0 || active === null || collisionRect === null || active.data.current?.type !== 'card') {
-    return sortableKeyboardCoordinates(event, args);
-  }
-  event.preventDefault();
-  const lanes = droppableContainers
-    .getEnabled()
-    .filter((container) => container.data.current?.type === 'column')
-    .map((container) => droppableRects.get(container.id))
-    .filter((rect) => rect !== undefined)
-    .sort((a, b) => a.left - b.left);
-  const centre = collisionRect.left + collisionRect.width / 2;
-  const current = lanes.findIndex((rect) => centre >= rect.left && centre <= rect.right);
-  const next = lanes[(current === -1 ? lanes.length : current) + step];
-  if (next === undefined) return undefined;
-  return {
-    x: next.left + (next.width - collisionRect.width) / 2,
-    y: Math.max(next.top, Math.min(collisionRect.top, next.bottom - collisionRect.height)),
-  };
 };
 
 function itemOf(active: Active): DragItem | undefined {

@@ -18,7 +18,7 @@ What GitHub checks on every push, the repository settings that protect the code 
 
 | What | Runs | Does | Fails when |
 |---|---|---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | every push, to any branch; by hand | Three jobs on fresh Linux runners, side by side: *Types, lint and build* (`pnpm typecheck`, `pnpm lint`, `pnpm build`), *API tests* (`pnpm test`, against a PostgreSQL service container) and *End-to-end tests* (`pnpm test:e2e` in Chromium and WebKit, against its own) | any check or test fails |
+| [`ci.yml`](../.github/workflows/ci.yml) | every push, to any branch; by hand | Three jobs on fresh Linux runners, side by side: *Types, lint and build* (`pnpm typecheck`, `pnpm lint`, `pnpm build`), *API tests* (`pnpm test`: the API's tests, against a PostgreSQL service container, and with them the web app's unit tests, which need none) and *End-to-end tests* (`pnpm test:e2e` in Chromium and WebKit, against its own) | any check or test fails |
 | [`audit.yml`](../.github/workflows/audit.yml) | Mondays 06:00 UTC; a push or fork pull request changing a `package.json`, the lockfile or `pnpm-workspace.yaml`; by hand | `pnpm audit` over the whole workspace, and a list of outdated packages in the job summary | any advisory, of any severity, except those listed in `auditConfig` |
 | [`dependabot.yml`](../.github/dependabot.yml) | Mondays | one pull request updating the pinned GitHub Actions | never: its own CI run is the check |
 | CodeQL default setup (no file) | every push to `main`, and weekly | static analysis of the TypeScript and of the workflows | never fails a push: it opens alerts under **Security → Code scanning** |

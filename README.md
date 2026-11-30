@@ -9,7 +9,7 @@ React and TypeScript in the browser, Node.js and TypeScript on the server, in a 
 
 ## Status
 
-🚧 **Early development.** The web app opens on a sign-in page (accounts with a session cookie), then shows the account's boards from the API, which stores them in PostgreSQL. Boards are created, renamed and deleted, the open one in the address; columns can be added, renamed, recoloured and deleted, and cards added, edited in place (title, description, due date, labels, assignees), marked completed and deleted; members comment on cards, and edit or delete their own comments; the board's labels are created, renamed, recoloured and deleted from a card's labels. Cards and columns move by drag and drop, with the mouse, touch or the keyboard. The API's routes are covered by integration tests. Each account reaches only the boards it is a member of, with a role on each: owner, editor or viewer; owners invite people with single-use links. A change made by one person shows at once to the others on the board, who see each other there and on the card they have open (Socket.IO). The main paths run as end-to-end tests in Chromium and WebKit, on a desktop and a phone. Next: unit tests of the web app's logic. See the [roadmap](#roadmap).
+🚧 **Early development.** The web app opens on a sign-in page (accounts with a session cookie), then shows the account's boards from the API, which stores them in PostgreSQL. Boards are created, renamed and deleted, the open one in the address; columns can be added, renamed, recoloured and deleted, and cards added, edited in place (title, description, due date, labels, assignees), marked completed and deleted; members comment on cards, and edit or delete their own comments; the board's labels are created, renamed, recoloured and deleted from a card's labels. Cards and columns move by drag and drop, with the mouse, touch or the keyboard. The API's routes are covered by integration tests. Each account reaches only the boards it is a member of, with a role on each: owner, editor or viewer; owners invite people with single-use links. A change made by one person shows at once to the others on the board, who see each other there and on the card they have open (Socket.IO). The main paths run as end-to-end tests in Chromium and WebKit, on a desktop and a phone, and the web app's logic has unit tests. Next: the whole stack in Docker Compose, then online. See the [roadmap](#roadmap).
 
 **This repository.** A personal project, in development and not deployed, made public to be read. There is no licence: the code can be read and studied, but all rights are reserved, so it may not be reused or redistributed without permission. Contributions are not expected for now; a security problem is reported privately, as [SECURITY.md](SECURITY.md) explains.
 
@@ -40,7 +40,7 @@ React and TypeScript in the browser, Node.js and TypeScript on the server, in a 
 | ORM | [Prisma](https://www.prisma.io/) 7 | Schema-first models, generated migrations, query results typed from the schema |
 | Validation | [Zod](https://zod.dev/) 4, in `@flowboard/shared` | Request bodies checked at runtime by the API; their TypeScript types derived from the same schemas |
 | Dev runner | [tsx](https://tsx.is/) | Runs the API's TypeScript directly, restarting on change |
-| Tests | [Vitest](https://vitest.dev/) 5 + [Supertest](https://github.com/forwardemail/supertest) | The API tested through HTTP against a PostgreSQL database of its own; Vitest runs TypeScript and ESM as they are |
+| Tests | [Vitest](https://vitest.dev/) 5 + [Supertest](https://github.com/forwardemail/supertest) | The API tested through HTTP against a PostgreSQL database of its own, and the web app's logic in Node; Vitest runs TypeScript and ESM as they are |
 | End-to-end tests | [Playwright](https://playwright.dev/) 1 | The web app in Chromium and WebKit, desktop and phone, against an API and a database of their own; locators by role and accessible name |
 | Package manager | [pnpm](https://pnpm.io/) workspaces | One lockfile, strict dependency resolution, internal packages without publishing |
 
@@ -121,7 +121,7 @@ Run from the repository root. `dev`, `build`, `typecheck`, `lint` and `test` run
 | `pnpm build` | Type-checks and builds every package for production |
 | `pnpm typecheck` | Type-checks every package |
 | `pnpm lint` | Runs ESLint (web app for now) |
-| `pnpm test` | Runs the API's tests on their own database, `flowboard_test`, created on the first run; PostgreSQL must be up (`pnpm db:up`) |
+| `pnpm test` | Runs the API's tests on their own database, `flowboard_test`, created on the first run (PostgreSQL must be up, `pnpm db:up`), and the web app's unit tests |
 | `pnpm test:e2e` | Runs the end-to-end tests ([e2e/README.md](e2e/README.md)): starts an API on 3701 and the web app on 5874, on their own database, `flowboard_e2e`, beside a running `pnpm dev`; PostgreSQL must be up, and the browsers installed once |
 | `pnpm check` | The CI's checks: type-check, lint, build |
 | `pnpm db:up` | Starts PostgreSQL in Docker (`compose.yaml`) and waits until it accepts connections |
@@ -204,7 +204,7 @@ The directions; the points ready to be picked up are in [docs/backlog.md](docs/b
 - [x] Request validation with Zod, in the shared package
 - [x] Drag and drop of cards and columns (dnd-kit), mouse, touch and keyboard, with optimistic updates (TanStack Query)
 - [x] API tests: every route through HTTP, on a test database, locally and in CI (Vitest, Supertest)
-- [ ] Web app tests
+- [x] Web app tests: unit tests of its logic (Vitest), and the end-to-end tests below
 
 **Collaboration**
 - [x] Accounts and sign-in, with a session cookie ([docs/security.md](docs/security.md#accounts)); each account reaches only the boards it is a member of
