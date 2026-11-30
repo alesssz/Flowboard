@@ -1,21 +1,18 @@
-// Autosave for a card's title or description: the draft being typed, saved when the field loses the focus,
-// on Enter (the title), or once typing pauses (idleDelay). Without a draft the field shows the card's value.
+// Autosave for a card's title: the draft being typed, saved when the field loses the focus or on Enter. Without
+// a draft the field shows the card's title.
 import type { Card } from '@flowboard/shared';
 import { useEffect, useRef, useState } from 'react';
 import { useUpdateCard } from './card-mutations.ts';
 import { useSavedNotice } from './use-saved-notice.ts';
 
-interface AutosaveTextOptions {
+interface AutosaveTitleOptions {
   boardId: string;
   card: Card;
-  field: 'title' | 'description';
-  /** Milliseconds without typing before saving; without it, only leaving the field or save() saves. */
-  idleDelay?: number;
 }
 
-export function useAutosaveText({ boardId, card, field, idleDelay }: AutosaveTextOptions) {
+export function useAutosaveTitle({ boardId, card }: AutosaveTitleOptions) {
   const update = useUpdateCard(boardId, card.id);
-  const saved = card[field];
+  const saved = card.title;
   const [draft, setDraftState] = useState<string | null>(null);
   const { justSaved, savedKey, notifySaved } = useSavedNotice();
   // Refs, as saves run from timers and from a finished request, after the render they were made in.
@@ -23,13 +20,10 @@ export function useAutosaveText({ boardId, card, field, idleDelay }: AutosaveTex
   const savedRef = useRef(saved);
   const focusedRef = useRef(false);
   const saveAgainRef = useRef(false);
-  const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
     savedRef.current = saved;
   }, [saved]);
-
-  useEffect(() => () => clearTimeout(idleTimer.current), []);
 
   function setDraft(next: string | null) {
     draftRef.current = next;
@@ -38,11 +32,10 @@ export function useAutosaveText({ boardId, card, field, idleDelay }: AutosaveTex
 
   // An empty title is not a change anyone means: it is never sent, and leaving the field restores the card's.
   function isSavable(value: string): boolean {
-    return value !== savedRef.current && !(field === 'title' && value === '');
+    return value !== savedRef.current && value !== '';
   }
 
   function save() {
-    clearTimeout(idleTimer.current);
     const value = draftRef.current?.trim();
     if (value === undefined || !isSavable(value)) return;
     // One request at a time: the draft is sent again once the running one is done.
@@ -50,7 +43,7 @@ export function useAutosaveText({ boardId, card, field, idleDelay }: AutosaveTex
       saveAgainRef.current = true;
       return;
     }
-    update.mutate(field === 'title' ? { title: value } : { description: value }, {
+    update.mutate({ title: value }, {
       onSuccess: () => {
         notifySaved();
         // The draft stays while the field has the focus, so the caret and any trailing space stay too.
@@ -66,9 +59,6 @@ export function useAutosaveText({ boardId, card, field, idleDelay }: AutosaveTex
 
   function handleChange(next: string) {
     setDraft(next);
-    if (idleDelay === undefined) return;
-    clearTimeout(idleTimer.current);
-    idleTimer.current = setTimeout(save, idleDelay);
   }
 
   function handleFocus() {
@@ -85,7 +75,6 @@ export function useAutosaveText({ boardId, card, field, idleDelay }: AutosaveTex
   /** Escape: back to the saved text. False when there was nothing to undo, so the key can close the dialog. */
   function cancel(): boolean {
     const value = draftRef.current?.trim();
-    clearTimeout(idleTimer.current);
     saveAgainRef.current = false;
     setDraft(null);
     if (value === undefined || !isSavable(value)) return false;

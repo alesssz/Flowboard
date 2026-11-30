@@ -118,7 +118,8 @@ The directions, done and to come; the entries above are the next pieces of them.
 - [x] Presence: who else is on the board, and on which card
 - [x] Board roles: owner (members, title, deletion), editor (columns, cards, labels), viewer (reads and comments)
 - [x] Inviting members, with a single-use link
-- [ ] Concurrent editing of card descriptions (Yjs)
+- [x] Card descriptions written together, merged with Yjs over the live connection
+- [ ] The others' cursors and selections in a description written together
 
 **Production**
 - [ ] Docker Compose for the whole stack (on hold: [OPS-3](#ops-3-flowboard-cannot-be-deployed-yet))

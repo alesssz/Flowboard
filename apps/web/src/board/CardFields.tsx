@@ -1,6 +1,7 @@
 // A card's editable fields, for its detail dialog. Nothing changes shape while editing: the title and the
-// description are text areas drawn as text, saved by themselves (useAutosaveText), and each detail opens its
-// editor in a panel over the dialog (DetailRow), saving each change as it is made.
+// description are text areas drawn as text, the title saved by itself (useAutosaveTitle), the description
+// written together (useSharedDescription), and each detail opens its editor in a panel over the dialog
+// (DetailRow), saving each change as it is made.
 import {
   type Board,
   type Card,
@@ -10,7 +11,7 @@ import {
   type Label,
   type UpdateCardRequest,
 } from '@flowboard/shared';
-import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Tooltip } from '../Tooltip.tsx';
 import { Avatar } from './Avatar.tsx';
 import { useCanEdit } from './board-role.ts';
@@ -21,13 +22,13 @@ import { DueDate } from './DueDate.tsx';
 import { ConfirmDelete, EditButton } from './FieldControls.tsx';
 import { LabelEditor } from './LabelEditor.tsx';
 import { useMoveCard } from './move-mutations.ts';
+import { useSharedDescription } from './shared-description.ts';
+import { mapIndex } from './text-delta.ts';
 import { useAutoGrow } from './use-auto-grow.ts';
-import { useAutosaveText } from './use-autosave-text.ts';
+import { useAutosaveTitle } from './use-autosave-title.ts';
 import { useSavedNotice } from './use-saved-notice.ts';
 import './CardFields.css';
 
-/** Pause in typing, in milliseconds, after which the description saves. */
-const DESCRIPTION_IDLE_MS = 1000;
 
 interface CardTitleFieldProps {
   boardId: string;
@@ -43,7 +44,7 @@ interface CardTitleFieldProps {
  */
 export function CardTitleField({ boardId, card, column, titleId }: CardTitleFieldProps) {
   const canEdit = useCanEdit();
-  const autosave = useAutosaveText({ boardId, card, field: 'title' });
+  const autosave = useAutosaveTitle({ boardId, card });
   const areaRef = useAutoGrow(autosave.value);
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -146,18 +147,69 @@ interface CardDescriptionFieldProps {
   headingId: string;
 }
 
-/** Plain text with its line breaks; saved a moment after typing stops, on leaving the field, or on Ctrl or ⌘ + Enter. */
+/**
+ * Plain text with its line breaks, written together (useSharedDescription): every edit is shared as it is made,
+ * and the others' arrive around the cursor without moving it. Until the API's copy arrives, the card's saved
+ * text shows, read only.
+ */
 export function CardDescriptionField({ boardId, card, headingId }: CardDescriptionFieldProps) {
   const canEdit = useCanEdit();
-  const autosave = useAutosaveText({ boardId, card, field: 'description', idleDelay: DESCRIPTION_IDLE_MS });
-  const areaRef = useAutoGrow(autosave.value);
+  const shared = useSharedDescription(boardId, card.id);
+  const text = shared.ready ? shared.text : card.description;
+  const areaRef = useAutoGrow(text);
+  const { justSaved, savedKey, notifySaved } = useSavedNotice();
+  // Where the cursor goes once the field shows someone else's change.
+  const nextSelection = useRef<{ start: number; end: number; direction: 'forward' | 'backward' | 'none' } | null>(null);
+  const { onOtherChange, undo, redo } = shared;
 
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+  useEffect(
+    () =>
+      onOtherChange((delta) => {
+        const area = areaRef.current;
+        if (area === null || document.activeElement !== area) return;
+        const start = mapIndex(area.selectionStart, delta);
+        const end = mapIndex(area.selectionEnd, delta);
+        nextSelection.current = { start, end, direction: area.selectionDirection ?? 'none' };
+      }),
+    [onOtherChange, areaRef],
+  );
+
+  useLayoutEffect(() => {
+    const selection = nextSelection.current;
+    nextSelection.current = null;
+    if (selection !== null) areaRef.current?.setSelectionRange(selection.start, selection.end, selection.direction);
+  }, [text, areaRef]);
+
+  useEffect(() => {
+    if (shared.savedCount > 0) notifySaved();
+    // notifySaved is a new function each render; only a new confirmation should raise the badge.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared.savedCount]);
+
+  // Undo from the browser's menu or a phone's gesture, which the shared undo replaces as the keys do.
+  useEffect(() => {
+    const area = areaRef.current;
+    if (area === null) return;
+    function handleBeforeInput(event: InputEvent) {
+      if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return;
       event.preventDefault();
-      autosave.save();
-    } else {
-      undoOnEscape(event, autosave.cancel);
+      if (event.inputType === 'historyUndo') undo();
+      else redo();
+    }
+    area.addEventListener('beforeinput', handleBeforeInput);
+    return () => area.removeEventListener('beforeinput', handleBeforeInput);
+  }, [areaRef, undo, redo]);
+
+  // The browser's own undo would take back the others' changes too, and loses its history when they arrive.
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      undo();
+    } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+      event.preventDefault();
+      redo();
     }
   }
 
@@ -168,11 +220,12 @@ export function CardDescriptionField({ boardId, card, headingId }: CardDescripti
           Description
         </h3>
         <SaveStatus
-          pending={autosave.pending}
-          justSaved={autosave.justSaved}
-          savedKey={autosave.savedKey}
-          error={autosave.error}
-          onRetry={autosave.save}
+          connecting={!shared.live}
+          pending={shared.pending}
+          justSaved={justSaved}
+          savedKey={savedKey}
+          error={shared.error === null ? null : new Error(shared.error)}
+          onRetry={shared.retry}
         />
       </div>
       <textarea
@@ -180,13 +233,11 @@ export function CardDescriptionField({ boardId, card, headingId }: CardDescripti
         className="card-field__text card-field__text--description"
         aria-labelledby={headingId}
         placeholder={canEdit ? 'Add a description…' : 'No description'}
-        readOnly={!canEdit}
+        readOnly={!canEdit || !shared.ready}
         rows={3}
-        value={autosave.value}
+        value={text}
         maxLength={cardDescriptionMaxLength}
-        onChange={(event) => autosave.handleChange(event.target.value)}
-        onFocus={autosave.handleFocus}
-        onBlur={autosave.handleBlur}
+        onChange={(event) => shared.edit(event.target.value, event.target.selectionEnd)}
         onKeyDown={handleKeyDown}
       />
     </section>
@@ -623,6 +674,8 @@ export function DeleteCard({ boardId, card, onDeleted }: DeleteCardProps) {
 }
 
 interface SaveStatusProps {
+  /** Waiting for the connection, before saving can start or resume. */
+  connecting?: boolean;
   pending: boolean;
   /** Shows "Saved" for a moment after a save. */
   justSaved?: boolean;
@@ -635,10 +688,15 @@ interface SaveStatusProps {
 
 // Always rendered, so screen readers know the live region before it first speaks; it sits beside a heading,
 // so its text coming and going moves nothing.
-function SaveStatus({ pending, justSaved = false, savedKey, error, onRetry }: SaveStatusProps) {
+function SaveStatus({ connecting = false, pending, justSaved = false, savedKey, error, onRetry }: SaveStatusProps) {
   return (
     <p className="card-field__status" role="status">
-      {pending ? (
+      {connecting && error === null ? (
+        <span className="card-field__saving">
+          <span className="card-field__spinner" aria-hidden="true" />
+          Connecting…
+        </span>
+      ) : pending ? (
         <span className="card-field__saving">
           <span className="card-field__spinner" aria-hidden="true" />
           Saving…

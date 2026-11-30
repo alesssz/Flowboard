@@ -1,7 +1,8 @@
 // Live updates: one Socket.IO connection while the user is signed in, following the board on screen and the
 // card open on it. A notice marks what changed as stale and TanStack Query reads it again, through the API and
 // its checks; so does a reconnection, for the notices missed while away. Presence, who else is on the board and
-// on which card, is kept here as the server last told it.
+// on which card, is kept here as the server last told it. Shared descriptions travel over the same connection
+// (board/shared-description.ts).
 import { type LiveClientEvents, type LiveServerEvents, liveSocketPath, type PresentMember } from '@flowboard/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useSyncExternalStore } from 'react';
@@ -13,16 +14,38 @@ import { moveKey } from './board/move-mutations.ts';
 // Same origin, through the dev proxy in development; opened by useLiveConnection only.
 const socket: Socket<LiveServerEvents, LiveClientEvents> = io({ path: liveSocketPath, autoConnect: false });
 
+/** The connection, for the shared descriptions; opened and closed here only. */
+export const liveSocket = socket;
+
 /** The board on screen and the card open on it, both followed again after each reconnection. */
 let followed: string | null = null;
 let openCard: string | null = null;
 
+/** The board the server has said this connection follows; null while none, and while disconnected. */
+let watching: string | null = null;
+const watchListeners = new Set<(boardId: string) => void>();
+
+/** The board the server has said this connection follows, or null. */
+export function watchedBoard(): string | null {
+  return watching;
+}
+
+/** Calls `listener` each time the server confirms the connection follows a board, reconnections included. */
+export function onBoardWatched(listener: (boardId: string) => void): () => void {
+  watchListeners.add(listener);
+  return () => watchListeners.delete(listener);
+}
+
 // The card goes once the board is followed: the server takes a card only on the board the connection follows.
 function follow(boardId: string | null): void {
-  // The answer says only whether it worked: a board not followed still loads, it just does not update itself.
+  watching = null;
+  // A board not followed still loads, it just does not update itself.
   if (!socket.connected) return;
-  socket.emit('board:watch', boardId, () => {
-    if (boardId !== null && openCard !== null) socket.emit('card:open', openCard);
+  socket.emit('board:watch', boardId, (answer) => {
+    if (boardId === null || !answer.ok || followed !== boardId) return;
+    watching = boardId;
+    if (openCard !== null) socket.emit('card:open', openCard);
+    for (const listener of watchListeners) listener(boardId);
   });
 }
 
@@ -54,6 +77,7 @@ export function useLiveConnection(signedIn: boolean): void {
 
     // Until it is back, nobody is shown rather than people who may have gone.
     function handleDisconnect() {
+      watching = null;
       setLiveSocketId(undefined);
       setPresence(null);
     }

@@ -53,19 +53,22 @@ model Column {
 }
 
 model Card {
-  id          String    @id @default(cuid())
-  column      Column    @relation(fields: [columnId], references: [id], onDelete: Cascade)
-  columnId    String
-  title       String
-  description String    @default("")
+  id               String    @id @default(cuid())
+  column           Column    @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  columnId         String
+  title            String
+  // Trimmed text of descriptionState, written with it: what the API answers and the board shows.
+  description      String    @default("")
+  // The description's shared Yjs document (src/live/descriptions.ts); null until first opened or changed.
+  descriptionState Bytes?
   // A calendar day with no time zone; Prisma reads it as midnight UTC.
-  dueDate     DateTime? @db.Date
+  dueDate          DateTime? @db.Date
   // Set when the card is marked completed; null while it is not.
-  completedAt DateTime?
-  position    Int
-  labels      Label[]
-  assignees   Member[]
-  comments    Comment[]
+  completedAt      DateTime?
+  position         Int
+  labels           Label[]
+  assignees        Member[]
+  comments         Comment[]
 
   @@index([columnId, position])
 }

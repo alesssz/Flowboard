@@ -25,6 +25,8 @@ export {
   userNameMaxLength,
 } from './limits.ts';
 export {
+  type DescriptionOpenAnswer,
+  type LiveBytes,
   type LiveClientEvents,
   type LiveServerEvents,
   liveSocketHeader,
@@ -34,3 +36,4 @@ export {
 } from './live.ts';
 export { type PaletteColor, paletteColors } from './palette.ts';
 export { type MemberRole, memberRoles } from './roles.ts';
+export { type TextChange, textChange } from './text-change.ts';

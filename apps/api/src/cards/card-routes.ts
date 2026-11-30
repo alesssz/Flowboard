@@ -8,11 +8,12 @@ import type { PrismaClient } from '../db/client.ts';
 import { sendError } from '../errors.ts';
 import { parseBody } from '../validation.ts';
 import { boardOfCard, boardOfColumn } from '../live/board-of.ts';
+import type { Descriptions } from '../live/descriptions.ts';
 import { type Live, writerOf } from '../live/live.ts';
 import { createCard, deleteCard, moveCard, updateCard } from './card-queries.ts';
 
 /** Mounted under /api. A rejected handler reaches the app's error handler (Express 5). */
-export function cardRoutes(prisma: PrismaClient, live: Live): Router {
+export function cardRoutes(prisma: PrismaClient, live: Live, descriptions: Descriptions): Router {
   const router = Router();
 
   /** POST /api/columns/:columnId/cards — CreateCardRequest → 201 Card · 400 · 404 */
@@ -32,7 +33,7 @@ export function cardRoutes(prisma: PrismaClient, live: Live): Router {
   router.patch('/cards/:cardId', async (req, res) => {
     const changes = parseBody(updateCardRequestSchema, req.body);
     const boardId = await boardOfCard(prisma, req.params.cardId);
-    const body: Card | null = await updateCard(prisma, signedInUser(res).id, req.params.cardId, changes);
+    const body: Card | null = await updateCard(prisma, descriptions, signedInUser(res).id, req.params.cardId, changes);
     if (body === null) {
       sendError(res, 404, `No card with id ${req.params.cardId}`);
       return;

@@ -42,6 +42,7 @@ Flowboard/
 | Server state | [TanStack Query](https://tanstack.com/query) 5 | Caching, retries and background refresh of API data; each write's answer updates the cached board; moves are optimistic |
 | Drag and drop | [dnd-kit](https://dndkit.com/) 6 (`core`, `sortable`) | Sortable lists across containers, mouse, touch and keyboard sensors, screen-reader announcements |
 | Live updates | [Socket.IO](https://socket.io/) 4 | A connection per tab on the API's own server; after a write, the others on the board get a notice and read again, reconnecting by themselves |
+| Shared editing | [Yjs](https://yjs.dev/) 13 | Merges a card's description written by several people at once, without losing anyone's text; its changes travel over Socket.IO, checked by the API |
 | Build tool | [Vite](https://vite.dev/) 8 | Its dev proxy gives the app and the API one origin; a static production build |
 | API | [Node.js](https://nodejs.org/) 24 LTS + [Express](https://expressjs.com/) 5 | Minimal, well-understood HTTP layer; Express 5 forwards async errors natively |
 | Database | [PostgreSQL](https://www.postgresql.org/) 18, in Docker for development | Relational data (boards own columns, columns own cards) with constraints and cascades |
@@ -63,7 +64,7 @@ Flowboard/
                               serves apps/web                          apps/api              Docker, compose.yaml
 ```
 
-The API is the only process that talks to the database, and it answers with the shared types, never database rows: positions and foreign keys stay on the server. After each write it tells the others on the board through Socket.IO, and their browsers read again.
+The API is the only process that talks to the database, and it answers with the shared types, never database rows: positions and foreign keys stay on the server. After each write it tells the others on the board through Socket.IO, and their browsers read again; a card's description written together travels as Yjs changes over the same connection, each checked by the API, which keeps the document and saves its text.
 
 ## Getting started
 

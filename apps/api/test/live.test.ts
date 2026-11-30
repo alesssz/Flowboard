@@ -1,12 +1,22 @@
-// Live updates through real connections: who may connect and follow a board, which writes tell whom, and who
-// else is on a board.
+// Live updates through real connections: who may connect and follow a board, which writes tell whom, who
+// else is on a board, and a card's description written together.
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { type LiveClientEvents, type LiveServerEvents, liveSocketHeader, liveSocketPath, type PresentMember } from '@flowboard/shared';
+import {
+  type LiveBytes,
+  type LiveClientEvents,
+  type LiveServerEvents,
+  liveSocketHeader,
+  liveSocketPath,
+  type PresentMember,
+} from '@flowboard/shared';
 import { io, type Socket } from 'socket.io-client';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { createApp } from '../src/app.ts';
+import { editorsOnly } from '../src/boards/access.ts';
+import { createDescriptions } from '../src/live/descriptions.ts';
 import { createLive } from '../src/live/live.ts';
 import { createAccount, createBoard, createMemberAccount, memberCookie } from './fixtures.ts';
 import { useTestApp } from './test-app.ts';
@@ -23,8 +33,10 @@ const clients: Client[] = [];
 
 beforeEach(async () => {
   await createMemberAccount(prisma);
-  const live = createLive(prisma);
-  const app = createApp(prisma, { live: live.live });
+  // Saved soon after a change, so the tests see what was saved without waiting long.
+  const descriptions = createDescriptions(prisma, { saveDelay: 50 });
+  const live = createLive(prisma, { descriptions });
+  const app = createApp(prisma, { live: live.live, descriptions });
   server = createServer(app);
   live.attach(server);
   closeLive = live.close;
@@ -286,5 +298,217 @@ describe('presence', () => {
     const afterRemoval = presenceWhere(robin, only(members.robin.id));
     await api.delete(`/api/members/${members.alex.id}`).set('Cookie', memberCookie);
     expect(await afterRemoval).not.toBe('none');
+  });
+});
+
+const bytes = (value: LiveBytes) => (value instanceof ArrayBuffer ? new Uint8Array(value) : value);
+
+/** A tab's copy of the card's description, opened through `client`: the answer, and the copy with what it sent. */
+async function openDescription(client: Client, cardId: string, doc = new Y.Doc()) {
+  const answer = await client.emitWithAck('description:open', cardId, Y.encodeStateVector(doc));
+  if (answer.ok) Y.applyUpdate(doc, bytes(answer.update));
+  return { answer, doc, text: () => doc.getText('description').toString() };
+}
+
+/** The update an edit of `doc` makes, as the tab would send it. */
+function edit(doc: Y.Doc, change: (text: Y.Text) => void): Uint8Array {
+  let update: Uint8Array = new Uint8Array();
+  const capture = (made: Uint8Array) => (update = made);
+  doc.on('update', capture);
+  doc.transact(() => change(doc.getText('description')));
+  doc.off('update', capture);
+  return update;
+}
+
+/** Applies to `doc` every change the client is told of, from now on. */
+function follow(client: Client, doc: Y.Doc): void {
+  client.on('description:update', ({ update }) => Y.applyUpdate(doc, bytes(update)));
+}
+
+/** The card's description as the API answers it, once the next save has run. */
+async function savedDescription(cardId: string): Promise<string> {
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  return (await prisma.card.findUniqueOrThrow({ where: { id: cardId } })).description;
+}
+
+describe('shared descriptions', () => {
+  it('opens a card of the board followed with its text, and no other card', async () => {
+    const { board, cards } = await boardWithAlex();
+    const other = await createBoard(prisma, 'Other');
+    const theirs = await createBoard(prisma, 'Theirs', { ofAnotherUser: true });
+    const robin = await asRobin();
+
+    expect((await openDescription(robin, cards.first.id)).answer).toEqual({ ok: false, error: `No card with id ${cards.first.id}` });
+    await robin.emitWithAck('board:watch', board.id);
+    const opened = await openDescription(robin, cards.first.id);
+
+    expect(opened.answer.ok).toBe(true);
+    expect(opened.text()).toBe('Line one\nLine two');
+    for (const card of [other.cards.first, theirs.cards.first]) {
+      expect((await openDescription(robin, card.id)).answer).toEqual({ ok: false, error: `No card with id ${card.id}` });
+    }
+  });
+
+  it("sends an editor's change to the others who have it open, not to its writer, then saves it and tells the board", async () => {
+    const { board, cards, alex } = await boardWithAlex();
+    const robin = await asRobin();
+    const robinBoardTab = await asRobin();
+    const alexClient = await connect({ Cookie: alex.cookie });
+    for (const client of [robin, robinBoardTab, alexClient]) await client.emitWithAck('board:watch', board.id);
+    const mine = await openDescription(robin, cards.first.id);
+    const theirs = await openDescription(alexClient, cards.first.id);
+    const heard = [robin, robinBoardTab].map((client) => nextNotice(client, 'description:update', 300));
+    const alexHeard = nextNotice(alexClient, 'description:update');
+    const boardTold = nextNotice(robinBoardTab, 'board:changed');
+
+    const answer = await robin.emitWithAck('description:update', cards.first.id, edit(mine.doc, (text) => text.insert(text.length, '\nLine three')));
+
+    expect(answer).toEqual({ ok: true });
+    Y.applyUpdate(theirs.doc, bytes(((await alexHeard) as { update: LiveBytes }).update));
+    expect(theirs.text()).toBe('Line one\nLine two\nLine three');
+    expect(await Promise.all(heard)).toEqual(['none', 'none']);
+    expect(await boardTold).toEqual({ boardId: board.id });
+    expect(await savedDescription(cards.first.id)).toBe('Line one\nLine two\nLine three');
+  });
+
+  it('merges changes two editors make at the same time, in both copies and in what is saved', async () => {
+    const { board, cards, alex } = await boardWithAlex();
+    const robin = await asRobin();
+    const alexClient = await connect({ Cookie: alex.cookie });
+    for (const client of [robin, alexClient]) await client.emitWithAck('board:watch', board.id);
+    const mine = await openDescription(robin, cards.first.id);
+    const theirs = await openDescription(alexClient, cards.first.id);
+    follow(robin, mine.doc);
+    follow(alexClient, theirs.doc);
+
+    const robinChange = edit(mine.doc, (text) => text.insert(0, 'Robin: '));
+    const alexChange = edit(theirs.doc, (text) => text.insert(text.length, ' (Alex)'));
+    await Promise.all([
+      robin.emitWithAck('description:update', cards.first.id, robinChange),
+      alexClient.emitWithAck('description:update', cards.first.id, alexChange),
+    ]);
+
+    expect(await savedDescription(cards.first.id)).toBe('Robin: Line one\nLine two (Alex)');
+    expect(mine.text()).toBe('Robin: Line one\nLine two (Alex)');
+    expect(theirs.text()).toBe('Robin: Line one\nLine two (Alex)');
+  });
+
+  it("lets a viewer read the description as it changes, and refuses the viewer's change", async () => {
+    const { board, cards, members, alex } = await boardWithAlex();
+    await prisma.member.update({ where: { id: members.alex.id }, data: { role: 'viewer' } });
+    const robin = await asRobin();
+    const alexClient = await connect({ Cookie: alex.cookie });
+    for (const client of [robin, alexClient]) await client.emitWithAck('board:watch', board.id);
+    const mine = await openDescription(robin, cards.first.id);
+    const theirs = await openDescription(alexClient, cards.first.id);
+    follow(alexClient, theirs.doc);
+    const robinHeard = nextNotice(robin, 'description:update', 300);
+
+    await robin.emitWithAck('description:update', cards.first.id, edit(mine.doc, (text) => text.insert(0, 'Read this. ')));
+    const refused = await alexClient.emitWithAck('description:update', cards.first.id, edit(theirs.doc, (text) => text.delete(0, text.length)));
+
+    expect(refused).toEqual({ ok: false, error: editorsOnly });
+    expect(await robinHeard).toBe('none');
+    expect(await savedDescription(cards.first.id)).toBe('Read this. Line one\nLine two');
+  });
+
+  it('refuses a change that is not plain text within the limit, and keeps the description as it was', async () => {
+    const { board, cards } = await boardWithAlex();
+    const robin = await asRobin();
+    await robin.emitWithAck('board:watch', board.id);
+    const send = (update: Uint8Array) => robin.emitWithAck('description:update', cards.first.id, update);
+    const fresh = async () => (await openDescription(robin, cards.first.id)).doc;
+
+    const notAChange = { ok: false, error: 'Not a change to this description' };
+    const otherType = new Y.Doc();
+    otherType.getMap('other').set('key', 'value');
+
+    await fresh();
+    expect(await send(new Uint8Array([1, 2, 3, 4, 5]))).toEqual(notAChange);
+    expect(await send(Y.encodeStateAsUpdate(otherType))).toEqual(notAChange);
+    expect(await send(edit(await fresh(), (text) => text.insert(0, 'Bold', { bold: true })))).toEqual({ ok: false, error: 'A description is plain text' });
+    expect(await send(edit(await fresh(), (text) => text.insertEmbed(0, { image: 'x' })))).toEqual({ ok: false, error: 'A description is plain text' });
+    expect(await send(edit(await fresh(), (text) => text.insert(0, 'x'.repeat(10_000))))).toEqual({
+      ok: false,
+      error: 'A description is at most 10000 characters',
+    });
+
+    expect((await openDescription(robin, cards.first.id)).text()).toBe('Line one\nLine two');
+  });
+
+  it('keeps several descriptions open on one connection, up to four, so one still sending is not cut off', async () => {
+    const { board, columns, cards } = await boardWithAlex();
+    const robin = await asRobin();
+    await robin.emitWithAck('board:watch', board.id);
+    const more = await Promise.all(
+      ['Third', 'Fourth', 'Fifth'].map((title, index) => prisma.card.create({ data: { columnId: columns.done.id, title, position: index } })),
+    );
+
+    const closing = await openDescription(robin, cards.first.id);
+    await openDescription(robin, cards.second.id);
+    const sent = await robin.emitWithAck('description:update', cards.first.id, edit(closing.doc, (text) => text.insert(0, 'Last words. ')));
+    await openDescription(robin, more[0]?.id ?? '');
+    await openDescription(robin, more[1]?.id ?? '');
+
+    expect(sent).toEqual({ ok: true });
+    expect((await openDescription(robin, more[2]?.id ?? '')).answer).toEqual({ ok: false, error: 'Too many descriptions open at once' });
+  });
+
+  it('refuses changes once the description is closed, the member removed or the session ended', async () => {
+    const { board, cards, members, alex } = await boardWithAlex();
+    const robin = await asRobin();
+    const alexClient = await connect({ Cookie: alex.cookie });
+    for (const client of [robin, alexClient]) await client.emitWithAck('board:watch', board.id);
+    const notOpen = { ok: false, error: 'This description is not open' };
+
+    const closed = await openDescription(robin, cards.first.id);
+    robin.emit('description:close', cards.first.id);
+    expect(await robin.emitWithAck('description:update', cards.first.id, edit(closed.doc, (text) => text.insert(0, 'a')))).toEqual(notOpen);
+
+    const removed = await openDescription(alexClient, cards.first.id);
+    await api.delete(`/api/members/${members.alex.id}`).set('Cookie', memberCookie);
+    expect(await alexClient.emitWithAck('description:update', cards.first.id, edit(removed.doc, (text) => text.insert(0, 'b')))).toEqual(notOpen);
+
+    const ended = await openDescription(robin, cards.first.id);
+    await prisma.session.deleteMany();
+    expect(await robin.emitWithAck('description:update', cards.first.id, edit(ended.doc, (text) => text.insert(0, 'c')))).toEqual({
+      ok: false,
+      error: editorsOnly,
+    });
+
+    expect(await savedDescription(cards.first.id)).toBe('Line one\nLine two');
+  });
+
+  it('gives a PATCH of the description to whoever has it open, keeping what they write meanwhile', async () => {
+    const { board, cards, alex } = await boardWithAlex();
+    const alexClient = await connect({ Cookie: alex.cookie });
+    await alexClient.emitWithAck('board:watch', board.id);
+    const theirs = await openDescription(alexClient, cards.first.id);
+    const unsent = edit(theirs.doc, (text) => text.insert(0, 'Alex: '));
+    const heard = nextNotice(alexClient, 'description:update');
+
+    const response = await api.patch(`/api/cards/${cards.first.id}`).set('Cookie', memberCookie).send({ description: 'Line one\nLine two\nLine three' });
+    Y.applyUpdate(theirs.doc, bytes(((await heard) as { update: LiveBytes }).update));
+    await alexClient.emitWithAck('description:update', cards.first.id, unsent);
+
+    expect(response.body).toMatchObject({ description: 'Line one\nLine two\nLine three' });
+    expect(theirs.text()).toBe('Alex: Line one\nLine two\nLine three');
+    expect(await savedDescription(cards.first.id)).toBe('Alex: Line one\nLine two\nLine three');
+  });
+
+  it('keeps a copy from before the document left memory in step with it, without repeating the text', async () => {
+    const { board, cards } = await boardWithAlex();
+    const robin = await asRobin();
+    await robin.emitWithAck('board:watch', board.id);
+    const copy = await openDescription(robin, cards.first.id);
+    robin.emit('description:close', cards.first.id);
+    await savedDescription(cards.first.id);
+
+    const again = await openDescription(robin, cards.first.id, copy.doc);
+    await robin.emitWithAck('description:update', cards.first.id, edit(copy.doc, (text) => text.insert(text.length, '!')));
+
+    expect(again.answer.ok).toBe(true);
+    expect(copy.text()).toBe('Line one\nLine two!');
+    expect(await savedDescription(cards.first.id)).toBe('Line one\nLine two!');
   });
 });

@@ -1,12 +1,12 @@
 # @flowboard/shared
 
-What the web app and the API agree on: the types of every request and response body, the field limits, the colour palette, and the Zod schemas the API validates request bodies with.
+What the web app and the API agree on: the types of every request and response body, the field limits, the colour palette, the live events, how a text edit becomes a change to a shared description, and the Zod schemas the API validates request bodies with.
 
 ## Entry points
 
 | Import | Contents | Used by |
 |---|---|---|
-| `@flowboard/shared` | Types (`Board`, `Card`, `User`, `UpdateCardRequest`…), limits (`cardTitleMaxLength`, `passwordMinLength`…), the palette (`paletteColors`) and the roles (`memberRoles`) | both apps |
+| `@flowboard/shared` | Types (`Board`, `Card`, `User`, `UpdateCardRequest`…), limits (`cardTitleMaxLength`, `passwordMinLength`…), the palette (`paletteColors`), the roles (`memberRoles`), the live events (`LiveClientEvents`, `LiveServerEvents`) and `textChange` | both apps |
 | `@flowboard/shared/schemas` | Zod schemas of the request bodies (`createColumnRequestSchema`, `updateCardRequestSchema`, `signUpRequestSchema`…) | the API |
 
 ```ts
@@ -55,9 +55,10 @@ src/
 ├── label-requests.ts      label request schemas, and CreateLabelRequest, UpdateLabelRequest
 ├── member-requests.ts     the member request schema, and UpdateMemberRequest
 ├── limits.ts              field and password limits, free of Zod
-├── live.ts                the Socket.IO events of live updates and presence, their path and the writer's header
+├── live.ts                the Socket.IO events of live updates, presence and shared descriptions, their path and the writer's header
 ├── palette.ts             paletteColors and PaletteColor, free of Zod; mirrored by the database enum
 ├── roles.ts               memberRoles and MemberRole, free of Zod; mirrored by the database enum
+├── text-change.ts         textChange: the one splice between two texts, applied to a shared description by both apps
 ├── error.ts               ApiError, the body of every API error response
 └── health.ts              HealthResponse (GET /api/health)
 ```
