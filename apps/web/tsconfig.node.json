@@ -1,4 +1,4 @@
-// TypeScript for vite.config.ts, which Vite runs in Node: Node types, no DOM.
+// TypeScript for vite.config.ts and vitest.config.ts, which run in Node: Node types, no DOM.
 // Type-check only; Vite loads the file itself.
 {
   "compilerOptions": {
@@ -21,5 +21,5 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
   },
-  "include": ["vite.config.ts"]
+  "include": ["vite.config.ts", "vitest.config.ts"]
 }

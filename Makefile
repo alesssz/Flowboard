@@ -75,7 +75,7 @@ typecheck: ## Type-check every package
 lint: ## ESLint (web app for now)
 	$(PNPM) lint
 
-test: ## API tests, on their own database (flowboard_test); PostgreSQL must be up (make db-up)
+test: ## API tests, on their own database (flowboard_test; PostgreSQL must be up, make db-up), and the web app's unit tests
 	$(PNPM) test
 
 e2e: ## End-to-end tests in Chromium and WebKit, on their own API, web app and database (flowboard_e2e); PostgreSQL must be up
