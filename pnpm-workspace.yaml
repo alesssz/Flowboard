@@ -2,6 +2,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+  - "e2e"
 
 # The only dependency install scripts allowed to run; pnpm blocks the rest.
 # Review new requests with `pnpm approve-builds` before adding them here.

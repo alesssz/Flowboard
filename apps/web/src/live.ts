@@ -78,14 +78,28 @@ export function useLiveConnection(signedIn: boolean): void {
       void queryClient.invalidateQueries({ queryKey: boardQuery(boardId).queryKey, exact: true });
     }
 
+    // A page left closes the connection itself, so the others see the tab go at once; one restored from the
+    // back-forward cache opens it again.
+    function handlePageHide() {
+      socket.disconnect();
+    }
+
+    function handlePageShow(event: PageTransitionEvent) {
+      if (event.persisted) socket.connect();
+    }
+
     socket.on('connect', handleConnect);
     socket.on('presence', setPresence);
     socket.on('disconnect', handleDisconnect);
     socket.io.on('reconnect', handleReconnect);
     socket.on('board:changed', handleBoardChanged);
     socket.on('comments:changed', handleCommentsChanged);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
     socket.connect();
     return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
       socket.off('connect', handleConnect);
       socket.off('presence', setPresence);
       socket.off('disconnect', handleDisconnect);
