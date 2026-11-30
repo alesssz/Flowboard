@@ -16,5 +16,5 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
   },
-  "include": ["playwright.config.ts", "src", "tests"]
+  "include": ["playwright.config.ts", "screenshots.config.ts", "src", "tests", "screenshots"]
 }

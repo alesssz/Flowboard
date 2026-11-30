@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "test:e2e": "playwright test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "screenshots": "playwright test --config screenshots.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
