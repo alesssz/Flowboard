@@ -78,6 +78,9 @@ lint: ## ESLint (web app for now)
 test: ## API tests, on their own database (flowboard_test); PostgreSQL must be up (make db-up)
 	$(PNPM) test
 
+e2e: ## End-to-end tests in Chromium and WebKit, on their own API, web app and database (flowboard_e2e); PostgreSQL must be up
+	$(PNPM) test:e2e
+
 check: ## The CI's checks: type-check, lint, build; run before a commit
 	$(PNPM) check
 

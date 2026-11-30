@@ -7,6 +7,10 @@ dist-ssr
 build
 *.tsbuildinfo
 coverage
+# Playwright's results, traces and report (e2e/)
+e2e/test-results
+e2e/playwright-report
+e2e/blob-report
 # Prisma client, generated from apps/api/prisma/schema.prisma by the API's scripts
 apps/api/src/generated
 
