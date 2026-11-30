@@ -207,7 +207,10 @@ describe('the session cookie, deployed', () => {
 });
 
 describe('the limits on attempts', () => {
-  it('stops sign-ins for an email after 10 failures, even with the right password, saying how long to wait', async () => {
+  // Each sign-in checks a password with scrypt, about 0.2 s: 10 to 20 of them in a row come near Vitest's 5 s.
+  const manyPasswords = { timeout: 15_000 };
+
+  it('stops sign-ins for an email after 10 failures, even with the right password, saying how long to wait', manyPasswords, async () => {
     const client = request(createApp(prisma));
     await signUp(client);
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -221,7 +224,7 @@ describe('the limits on attempts', () => {
     expect(Number(response.headers['retry-after'])).toBeGreaterThan(890);
   });
 
-  it('counts an email from zero again after a sign-in succeeds', async () => {
+  it('counts an email from zero again after a sign-in succeeds', manyPasswords, async () => {
     const client = request(createApp(prisma));
     await signUp(client);
     const wrong = () => client.post('/api/auth/sign-in').send({ email: ada.email, password: 'wrong passphrase, again' });
