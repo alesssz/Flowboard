@@ -11,6 +11,7 @@ The README's [Roadmap](../README.md#roadmap) lists the directions; a direction b
 - [Tooling (OPS)](#tooling-ops)
   - [OPS-1 Resetting the data covers neither file storage nor production](#ops-1-resetting-the-data-covers-neither-file-storage-nor-production)
   - [OPS-2 A sign-in test runs close to Vitest's time limit](#ops-2-a-sign-in-test-runs-close-to-vitests-time-limit)
+  - [OPS-3 Flowboard cannot be deployed yet](#ops-3-flowboard-cannot-be-deployed-yet)
 - [Documentation (DOCS)](#documentation-docs)
   - [DOCS-1 The README is a setup guide, not yet the project's showcase](#docs-1-the-readme-is-a-setup-guide-not-yet-the-projects-showcase)
 
@@ -81,6 +82,30 @@ The README's [Roadmap](../README.md#roadmap) lists the directions; a direction b
 - C) Let the tests run scrypt with a lower cost, through an option of `createApp`.
 
 **Recommended.** A: the time is real and comes from the hashing the test is about; a longer limit for every test would hide a test that hangs, and a cheaper hash would test something else. Done when the limit tests pass with their own limit and a full run under load stays green.
+
+### OPS-3 Flowboard cannot be deployed yet
+
+**Priority:** low · **Kind:** deployment · **Found:** 2026-11-30
+
+**What is wrong.** Flowboard runs only in development: no production image, no way to run it as deployed, and the production items of [security.md](security.md#not-covered-yet) still open. Putting it online is on hold by choice; this entry keeps what was decided and learnt when a first version was built and tried locally, then set aside, so the work starts from there.
+
+**Where.** A `Dockerfile` and `.dockerignore` at the root; a `stack` profile in `compose.yaml`; a module serving the web app in `apps/api/src` (beside `security.ts`, mounted in `app.ts`, configured in `index.ts`); the seed; `docs/deployment.md`, new; the hosting platform's settings.
+
+**Options.**
+- A) **One container**: the API serves the built web app beside `/api`, so pages, API and WebSocket share one origin, as in development through Vite's proxy.
+- B) A web server container (Caddy or nginx) in front, serving the files and passing `/api` to the API: two images to keep, worth it only on a server of one's own.
+
+For the platform: **Render** (a Docker service with managed PostgreSQL on a private network, HTTPS, WebSockets, deployed on each push to `main` by the platform itself, so no third-party action in the workflows); Fly.io (deploys through flyctl in Actions, against the workflow rules); or a server of one's own with Compose and Caddy (updates and backups by hand, an SSH key in the secrets). Prices and free-tier limits to be checked first: a managed database and a pre-deploy command for the migrations may not be free.
+
+**Recommended.** A, on Render, built as tried:
+- **Image**: `node:24-alpine`, pnpm as `packageManager` says, two targets. `app` holds the compiled API, its runtime dependencies only (`pnpm install --prod --filter @flowboard/api...`), `@flowboard/shared`'s sources and the built web app; it runs as `node`, its files root's, with a health check on `/api/health` through Node's `fetch` (no curl in Alpine). `migrate` runs `prisma migrate deploy` and exits; Prisma's schema engine needs `openssl`, which Alpine lacks. `@flowboard/shared` needs no build: Node strips its TypeScript, only outside `node_modules`, so the image keeps the workspace's layout and links.
+- **Serving the app** (`WEB_DIST`): the page for every path outside `/api` that is no file; `/assets` cached a year (`immutable`), a missing asset a `404`; the page and public files revalidated (`no-cache`). The pages' own Content Security Policy: `default-src 'self'`, scripts, styles, fonts, images (`data:` too) and connections from the origin only, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`; in Chromium and WebKit the built app raised no violation. Two mistakes the tests caught: the API's `Cache-Control: no-store`, set first, kept `express.static` from setting the assets' caching (remove it in the pages' router); and that router must skip `/api` entirely, or the API's JSON gets the pages' policy.
+- **Behind the proxy**: `TRUST_PROXY` (a whole number of proxies, `1` on Render, refused otherwise), so the sign-in limits count the client's address and `req.secure` sees HTTPS; HSTS (`max-age=63072000; includeSubDomains`) on every response over HTTPS. The Host check then reads the `Host` header itself, never `X-Forwarded-Host`, which `trust proxy` would make Express use and a rebinding page can set.
+- **Database**: two roles, an owner for the migrations and an app role with `SELECT`, `INSERT`, `UPDATE`, `DELETE` on the owner's tables (`ALTER DEFAULT PRIVILEGES`), so the server cannot change the schema; no public address; secrets in the platform. The migrations run as the owner before each release, never by the server; a migration works with the code before it too.
+- **Seed**: refuses to run with `NODE_ENV=production`, as its demo account's password is in the repository.
+- **Locally**: a `stack` profile in `compose.yaml` (a database of its own, on an internal network with no published port, the roles made by an init script; the migrate service, then the app on `127.0.0.1:8780`). Its stop script removes the stack's containers by name: `docker compose --profile stack down` would stop the development database too, which has no profile.
+
+Done when the image runs locally as deployed, its tests (the pages, their caching and policy, the proxy rules) pass, and the app is online over HTTPS only, deployed from `main`, with the security page's production items closed.
 
 ## Documentation (DOCS)
 
