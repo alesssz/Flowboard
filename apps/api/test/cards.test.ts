@@ -1,5 +1,6 @@
 // Card writes: create in a column, change fields, move, delete.
 import { beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { createBoard, createMemberAccount } from './fixtures.ts';
 import { useTestApp } from './test-app.ts';
 
@@ -68,6 +69,19 @@ describe('PATCH /api/cards/:cardId', () => {
     expect(response.body).toMatchObject({ id: cards.second.id, title: 'Second', description: 'Notes', dueDate: '2026-12-24' });
     expect(response.body.labels.map((label: { name: string }) => label.name)).toEqual(['Design', 'Backend']);
     expect(response.body.assignees.map((member: { name: string }) => member.name)).toEqual(['Alex Moreno', 'Robin Park']);
+  });
+
+  it("writes the description into the card's shared document, which then holds the same text", async () => {
+    const { cards } = await createBoard(prisma);
+
+    await member.patch(`/api/cards/${cards.first.id}`).send({ description: 'Line one\nLine 2' });
+    await member.patch(`/api/cards/${cards.first.id}`).send({ title: 'Renamed' });
+
+    const saved = await prisma.card.findUniqueOrThrow({ where: { id: cards.first.id } });
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, saved.descriptionState ?? new Uint8Array());
+    expect(saved.description).toBe('Line one\nLine 2');
+    expect(doc.getText('description').toString()).toBe('Line one\nLine 2');
   });
 
   it('removes the due date with null, and every label with an empty list', async () => {

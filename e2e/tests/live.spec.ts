@@ -1,5 +1,6 @@
-// Live updates and presence, between two people on the same board, each in a browser of their own.
-import { addMember, createBoard, expect, test } from '../src/fixtures.ts';
+// Live updates, presence and a description written together, between two people on the same board, each in a
+// browser of their own.
+import { addCard, addMember, createBoard, expect, test } from '../src/fixtures.ts';
 
 test("shows each one's changes to the other, and who else is on the board and the card", async ({ ada, someoneElse }) => {
   const board = await createBoard(ada, 'Launch');
@@ -29,4 +30,39 @@ test("shows each one's changes to the other, and who else is on the board and th
 
   await sam.page.keyboard.press('Escape');
   await expect(ada.page.getByRole('dialog').getByText('Also on this card: Sam Patel')).toHaveCount(0);
+});
+
+test('lets two people write the same description at once, each keeping what the other wrote and undoing only their own', async ({ ada, someoneElse }) => {
+  const board = await createBoard(ada, 'Launch');
+  await addCard(ada, board, 'To do', 'Plan the launch');
+  const sam = await someoneElse('Sam Patel');
+  await addMember(ada, board, sam, 'editor');
+  const descriptions = [];
+  for (const person of [ada, sam]) {
+    await person.page.goto(`/boards/${board.id}`);
+    await person.page.getByRole('button', { name: 'Plan the launch', exact: true }).click();
+    descriptions.push(person.page.getByRole('dialog', { name: 'Plan the launch' }).getByRole('textbox', { name: 'Description' }));
+  }
+  const [adaText, samText] = descriptions as [(typeof descriptions)[number], (typeof descriptions)[number]];
+
+  await adaText.click();
+  await ada.page.keyboard.type('Plan: ');
+  await expect(samText).toHaveValue('Plan: ');
+
+  // Sam starts at the beginning while Ada goes on at the end: neither cursor is moved by the other's typing.
+  await samText.click({ position: { x: 2, y: 2 } });
+  await Promise.all([ada.page.keyboard.type('ship on Friday.', { delay: 40 }), sam.page.keyboard.type('Draft. ', { delay: 40 })]);
+
+  await expect(adaText).toHaveValue('Draft. Plan: ship on Friday.');
+  await expect(samText).toHaveValue('Draft. Plan: ship on Friday.');
+  await expect(ada.page.getByRole('dialog').getByText('Saved')).toBeVisible();
+
+  // Undo takes back only what was typed in that browser.
+  await sam.page.keyboard.press('ControlOrMeta+z');
+  await expect(samText).toHaveValue('Plan: ship on Friday.');
+  await expect(adaText).toHaveValue('Plan: ship on Friday.');
+
+  await ada.page.reload();
+  await ada.page.getByRole('button', { name: 'Plan the launch', exact: true }).click();
+  await expect(adaText).toHaveValue('Plan: ship on Friday.');
 });

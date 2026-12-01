@@ -15,7 +15,6 @@ test('adds a card, edits its fields in the dialog, and finds them after a reload
 
   const dialog = page.getByRole('dialog', { name: 'Write the docs' });
   await dialog.getByRole('textbox', { name: 'Description' }).fill('A first draft by Friday.');
-  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(dialog.getByText('Saved')).toBeVisible();
 
   await dialog.getByRole('button', { name: /^Due/ }).click();

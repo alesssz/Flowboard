@@ -14,6 +14,7 @@ import type { PrismaClient } from './db/client.ts';
 import { handleError, sendError } from './errors.ts';
 import { invitationRoutes } from './invitations/invitation-routes.ts';
 import { labelRoutes } from './labels/label-routes.ts';
+import { createDescriptions, type Descriptions } from './live/descriptions.ts';
 import { type Live, noLive } from './live/live.ts';
 import { memberRoutes } from './members/member-routes.ts';
 import { checkHost, checkOrigin, setSecurityHeaders } from './security.ts';
@@ -23,10 +24,12 @@ export interface AppOptions {
   allowedHosts?: readonly string[];
   /** Where writes send their notices; none by default, as in the HTTP tests. */
   live?: Live;
+  /** The cards' shared descriptions, which the live connections change too: the same as createLive's. */
+  descriptions?: Descriptions;
 }
 
 /** A new, independent app instance, reading and writing through `prisma`. */
-export function createApp(prisma: PrismaClient, { allowedHosts = [], live = noLive }: AppOptions = {}): Express {
+export function createApp(prisma: PrismaClient, { allowedHosts = [], live = noLive, descriptions = createDescriptions(prisma) }: AppOptions = {}): Express {
   const app = express();
 
   // No framework fingerprint in response headers.
@@ -57,7 +60,7 @@ export function createApp(prisma: PrismaClient, { allowedHosts = [], live = noLi
   app.use(['/api/boards', '/api/columns', '/api/cards', '/api/comments', '/api/labels', '/api/members', '/api/invitations'], requireSession(prisma));
   app.use('/api', boardRoutes(prisma, live));
   app.use('/api', columnRoutes(prisma, live));
-  app.use('/api', cardRoutes(prisma, live));
+  app.use('/api', cardRoutes(prisma, live, descriptions));
   app.use('/api', commentRoutes(prisma, live));
   app.use('/api', labelRoutes(prisma, live));
   app.use('/api', memberRoutes(prisma, live));

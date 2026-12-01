@@ -3,6 +3,7 @@
  */
 import { createApp } from './app.ts';
 import { createPrismaClient, readDatabaseUrl } from './db/client.ts';
+import { createDescriptions } from './live/descriptions.ts';
 import { createLive } from './live/live.ts';
 import { readAllowedHosts } from './security.ts';
 
@@ -22,8 +23,10 @@ try {
 // Connects on the first query: the server starts even while the database is down.
 const prisma = createPrismaClient(databaseUrl);
 const allowedHosts = readAllowedHosts();
-const live = createLive(prisma, { allowedHosts });
-const app = createApp(prisma, { allowedHosts, live: live.live });
+// One for both: the routes and the live connections change the same documents.
+const descriptions = createDescriptions(prisma);
+const live = createLive(prisma, { allowedHosts, descriptions });
+const app = createApp(prisma, { allowedHosts, live: live.live, descriptions });
 
 // Express 5 passes listen errors (e.g. EADDRINUSE) to this callback.
 const server = app.listen(PORT, HOST, (error) => {
@@ -43,7 +46,7 @@ live.attach(server);
 function shutdown(signal: NodeJS.Signals): void {
   console.log(`${signal} received, shutting down`);
 
-  // Socket.IO closes the HTTP server too.
+  // Socket.IO closes the HTTP server too; the descriptions changed are saved before the database closes.
   void live.close().then(() => prisma.$disconnect()).finally(() => process.exit(0));
 }
 

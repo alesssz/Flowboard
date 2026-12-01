@@ -3,6 +3,7 @@ import type { Card, CreateCardRequest, MoveCardRequest, UpdateCardRequest } from
 import { cardOf, editorOf, editorsOnly, refuseByRole } from '../boards/access.ts';
 import type { PrismaClient } from '../db/client.ts';
 import { HttpError } from '../errors.ts';
+import type { Descriptions } from '../live/descriptions.ts';
 import type { Prisma } from '../generated/prisma/client.ts';
 
 export const labelFields = { id: true, name: true, color: true } as const;
@@ -56,10 +57,18 @@ export function createCard(prisma: PrismaClient, userId: string, columnId: strin
 
 /**
  * The card after the changes, or null when there is no card with that id on a board of `userId`'s. Labels and
- * assignees must belong to the card's board: an id from another board, or from none, is an HttpError 400.
+ * assignees must belong to the card's board: an id from another board, or from none, is an HttpError 400. The
+ * description goes into the card's shared document once the rest is saved, so whoever is writing it sees the
+ * change and keeps their own.
  */
-export function updateCard(prisma: PrismaClient, userId: string, cardId: string, changes: UpdateCardRequest): Promise<Card | null> {
-  return prisma.$transaction(async (tx) => {
+export async function updateCard(
+  prisma: PrismaClient,
+  descriptions: Descriptions,
+  userId: string,
+  cardId: string,
+  { description, ...changes }: UpdateCardRequest,
+): Promise<Card | null> {
+  const card = await prisma.$transaction(async (tx) => {
     const existing = await tx.card.findFirst({
       where: cardOf(cardId, editorOf(userId)),
       select: { completedAt: true, column: { select: { boardId: true } } },
@@ -83,7 +92,6 @@ export function updateCard(prisma: PrismaClient, userId: string, cardId: string,
       where: { id: cardId },
       data: {
         title: changes.title,
-        description: changes.description,
         // Stored as midnight UTC, which the date column keeps as the calendar day.
         dueDate: changes.dueDate === undefined ? undefined : changes.dueDate === null ? null : new Date(`${changes.dueDate}T00:00:00Z`),
         completedAt: changes.completed === undefined ? undefined : changes.completed ? (existing.completedAt ?? new Date()) : null,
@@ -94,6 +102,8 @@ export function updateCard(prisma: PrismaClient, userId: string, cardId: string,
     });
     return toCard(card);
   });
+  if (card === null || description === undefined) return card;
+  return (await descriptions.replace(cardId, description)) ? { ...card, description } : null;
 }
 
 function rejectUnknownIds(field: string, noun: string, requested: string[], found: { id: string }[]): void {
