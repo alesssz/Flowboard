@@ -1,8 +1,9 @@
 // A card's description written together: this tab's copy of the card's shared Yjs document, kept in step with
 // the API's over the live connection. Edits made here are sent one batch at a time; the others' arrive as they
 // are made. A copy stays until the API has every edit made in it, even once the dialog is closed, and opens
-// again after each reconnection, sending what the API missed.
-import { type LiveBytes, textChange } from '@flowboard/shared';
+// again after each reconnection, sending what the API missed. The others' cursors come with it, and this tab's
+// goes after the edits it refers to.
+import { type CursorPosition, type DescriptionCursor, type LiveBytes, textChange } from '@flowboard/shared';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import * as Y from 'yjs';
 import { liveSocket, onBoardWatched, watchedBoard } from '../live.ts';
@@ -13,6 +14,26 @@ const textKey = 'description';
 
 /** The origin of edits typed in this tab; the undo manager's are this tab's too. */
 const typed = Symbol('typed');
+
+/** This tab's cursor is sent at most this often, in milliseconds, while it moves. */
+const cursorInterval = 50;
+
+/** Someone else's cursor, placed in the text as it stands. */
+export interface OtherCursor {
+  cursorId: string;
+  memberId: string;
+  anchor: number;
+  head: number;
+  /** Grows each time they move it: not when the text moves it. */
+  moves: number;
+}
+
+/** A selection in the field, as the textarea gives it. */
+export interface FieldSelection {
+  start: number;
+  end: number;
+  direction: 'forward' | 'backward' | 'none';
+}
 
 export interface DescriptionState {
   text: string;
@@ -26,6 +47,22 @@ export interface DescriptionState {
   error: string | null;
   /** Grows each time the API confirms every edit made here: for "Saved". */
   savedCount: number;
+  /** The others' cursors that can be placed in the text this tab has. */
+  cursors: OtherCursor[];
+}
+
+interface Placed {
+  anchor: Y.RelativePosition;
+  head: Y.RelativePosition;
+}
+
+interface ReceivedCursor {
+  memberId: string;
+  /** The latest; it may name text not here yet, until the edits it follows arrive. */
+  latest: Placed;
+  /** The one before, where the cursor stays meanwhile. */
+  previous: Placed | null;
+  moves: number;
 }
 
 interface Copy {
@@ -46,6 +83,13 @@ interface Copy {
   queued: Uint8Array[];
   error: string | null;
   savedCount: number;
+  /** The others', by cursor id. */
+  others: Map<string, ReceivedCursor>;
+  /** Where this tab's cursor is, to be sent; null while it is not in the field. */
+  own: CursorPosition | null;
+  /** What the API last had of it; undefined when it has nothing, after each opening. */
+  sentOwn: CursorPosition | null | undefined;
+  cursorTimer: ReturnType<typeof setTimeout> | undefined;
   state: DescriptionState;
 }
 
@@ -76,8 +120,63 @@ function publish(copy: Copy): void {
     pending: copy.unconfirmed,
     error: copy.error,
     savedCount: copy.savedCount,
+    cursors: [...copy.others].flatMap(([cursorId, cursor]) => {
+      const at = place(copy, cursor.latest) ?? (cursor.previous === null ? null : place(copy, cursor.previous));
+      return at === null ? [] : [{ cursorId, memberId: cursor.memberId, moves: cursor.moves, ...at }];
+    }),
   };
   for (const listener of stateListeners.get(copy.cardId) ?? []) listener();
+}
+
+/** Where a cursor falls in the copy's text; null while it names text the copy does not have. */
+function place(copy: Copy, { anchor, head }: Placed): { anchor: number; head: number } | null {
+  const at = (position: Y.RelativePosition) => {
+    // A name other than the text's would add that type to the copy.
+    if (position.tname !== null && position.tname !== textKey) return null;
+    const absolute = Y.createAbsolutePositionFromRelativePosition(position, copy.doc, false);
+    return absolute?.type === copy.text ? absolute.index : null;
+  };
+  const anchorIndex = at(anchor);
+  const headIndex = at(head);
+  return anchorIndex === null || headIndex === null ? null : { anchor: anchorIndex, head: headIndex };
+}
+
+function decode({ anchor, head }: CursorPosition): Placed | null {
+  try {
+    return { anchor: Y.decodeRelativePosition(bytes(anchor)), head: Y.decodeRelativePosition(bytes(head)) };
+  } catch {
+    return null;
+  }
+}
+
+function receiveCursor(copy: Copy, { cursorId, memberId, position }: DescriptionCursor): void {
+  const placed = position === null ? null : decode(position);
+  if (placed === null) {
+    copy.others.delete(cursorId);
+    return;
+  }
+  const before = copy.others.get(cursorId);
+  copy.others.set(cursorId, { memberId, latest: placed, previous: before?.latest ?? null, moves: (before?.moves ?? 0) + 1 });
+}
+
+const sameBytes = (a: LiveBytes, b: LiveBytes) => {
+  const x = bytes(a);
+  const y = bytes(b);
+  return x.byteLength === y.byteLength && x.every((byte, index) => byte === y[index]);
+};
+
+const samePosition = (a: CursorPosition | null, b: CursorPosition | null | undefined) =>
+  a === null || b === null || b === undefined ? a === b : sameBytes(a.anchor, b.anchor) && sameBytes(a.head, b.head);
+
+// After the edits it may refer to: only once none is waiting to be sent, and at most once an interval.
+function sendCursor(copy: Copy): void {
+  if (!copy.live || copy.queued.length > 0 || copy.cursorTimer !== undefined || samePosition(copy.own, copy.sentOwn)) return;
+  copy.sentOwn = copy.own;
+  liveSocket.emit('description:cursor', copy.cardId, copy.own);
+  copy.cursorTimer = setTimeout(() => {
+    copy.cursorTimer = undefined;
+    sendCursor(copy);
+  }, cursorInterval);
 }
 
 /** A new document for the copy: on creation, and when the API refuses its edits. */
@@ -113,6 +212,10 @@ function createCopy(boardId: string, cardId: string): Copy {
     queued: [],
     error: null,
     savedCount: 0,
+    others: new Map(),
+    own: null,
+    sentOwn: undefined,
+    cursorTimer: undefined,
   } as unknown as Copy;
   // doc, text and undo, which refer back to the copy.
   attachDocument(copy);
@@ -126,6 +229,7 @@ function open(copy: Copy): void {
   const opening = ++copy.opening;
   copy.live = false;
   copy.sending = false;
+  copy.sentOwn = undefined;
   liveSocket.emit('description:open', copy.cardId, Y.encodeStateVector(copy.doc), (answer) => {
     if (opening !== copy.opening) return;
     if (!answer.ok) {
@@ -138,8 +242,11 @@ function open(copy: Copy): void {
     copy.queued = copy.unconfirmed ? [Y.encodeStateAsUpdate(copy.doc, bytes(answer.stateVector))] : [];
     copy.ready = true;
     copy.live = true;
+    copy.others.clear();
+    for (const cursor of answer.cursors) receiveCursor(copy, cursor);
     publish(copy);
     send(copy);
+    sendCursor(copy);
   });
 }
 
@@ -162,8 +269,11 @@ function send(copy: Copy): void {
     }
     publish(copy);
     send(copy);
+    sendCursor(copy);
     dropIfDone(copy);
   });
+  // Held back while these edits waited: the others can place it now, as it comes after them.
+  sendCursor(copy);
 }
 
 // The copy holds edits the API will not take: it starts again from the API's document, without them.
@@ -173,6 +283,8 @@ function refuse(copy: Copy, error: string): void {
   copy.unconfirmed = false;
   copy.ready = false;
   copy.live = false;
+  // It may name the text refused.
+  copy.own = null;
   attachDocument(copy);
   copy.error = error;
   publish(copy);
@@ -188,12 +300,20 @@ function dropIfDone(copy: Copy): void {
 function forget(copy: Copy): void {
   copies.delete(copy.cardId);
   copy.opening++;
+  clearTimeout(copy.cursorTimer);
   copy.doc.destroy();
 }
 
 liveSocket.on('description:update', ({ cardId, update }) => {
   const copy = copies.get(cardId);
   if (copy !== undefined) Y.applyUpdate(copy.doc, bytes(update));
+});
+
+liveSocket.on('description:cursor', (cursor) => {
+  const copy = copies.get(cursor.cardId);
+  if (copy === undefined) return;
+  receiveCursor(copy, cursor);
+  publish(copy);
 });
 
 liveSocket.on('disconnect', (reason) => {
@@ -208,6 +328,8 @@ liveSocket.on('disconnect', (reason) => {
     copy.opening++;
     copy.live = false;
     copy.sending = false;
+    // They may have gone meanwhile: the next opening brings those still there.
+    copy.others.clear();
     publish(copy);
   }
 });
@@ -216,7 +338,7 @@ onBoardWatched((boardId) => {
   for (const copy of copies.values()) if (copy.boardId === boardId) open(copy);
 });
 
-const notOpen: DescriptionState = { text: '', ready: false, live: false, pending: false, error: null, savedCount: 0 };
+const notOpen: DescriptionState = { text: '', ready: false, live: false, pending: false, error: null, savedCount: 0, cursors: [] };
 
 /**
  * The card's description as it is being written, by this tab and the others; null until the API's copy has
@@ -234,6 +356,10 @@ export function useSharedDescription(boardId: string, cardId: string) {
     const held = copy;
     return () => {
       held.users--;
+      if (held.users === 0) {
+        held.own = null;
+        sendCursor(held);
+      }
       dropIfDone(held);
     };
   }, [boardId, cardId]);
@@ -256,6 +382,27 @@ export function useSharedDescription(boardId: string, cardId: string) {
     [cardId],
   );
 
+  /**
+   * Where this tab's cursor is now, or null once it has left the field; each end is kept to the character
+   * before it, so that others' typing right at the cursor lands after it, as in the field.
+   */
+  const moveCursor = useCallback(
+    (selection: FieldSelection | null) => {
+      const copy = copies.get(cardId);
+      if (copy === undefined || !copy.ready) return;
+      if (selection === null) {
+        copy.own = null;
+      } else {
+        const at = (index: number) =>
+          Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(copy.text, Math.min(index, copy.text.length), -1));
+        const backward = selection.direction === 'backward';
+        copy.own = { anchor: at(backward ? selection.end : selection.start), head: at(backward ? selection.start : selection.end) };
+      }
+      sendCursor(copy);
+    },
+    [cardId],
+  );
+
   const undo = useCallback(() => copies.get(cardId)?.undo.undo(), [cardId]);
   const redo = useCallback(() => copies.get(cardId)?.undo.redo(), [cardId]);
 
@@ -271,5 +418,5 @@ export function useSharedDescription(boardId: string, cardId: string) {
   /** Calls `listener` with every change not typed in this tab, before the field shows it. */
   const onOtherChange = useCallback((listener: (delta: TextDelta) => void) => listen(changeListeners, cardId, listener), [cardId]);
 
-  return { ...state, edit, undo, redo, retry, onOtherChange };
+  return { ...state, edit, moveCursor, undo, redo, retry, onOtherChange };
 }

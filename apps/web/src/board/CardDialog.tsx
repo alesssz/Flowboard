@@ -107,7 +107,7 @@ export function CardDialog({ board, card, column, onClose, onDeleted }: CardDial
         </aside>
 
         <div className="card-dialog__description">
-          <CardDescriptionField boardId={board.id} card={card} headingId={descriptionId} />
+          <CardDescriptionField boardId={board.id} card={card} members={board.members} headingId={descriptionId} />
         </div>
 
         <section className="card-dialog__comments-section" aria-labelledby={commentsId}>

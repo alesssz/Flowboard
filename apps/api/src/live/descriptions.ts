@@ -1,12 +1,15 @@
 // Cards' shared descriptions: one Yjs document per card, kept in memory while a connection has it open or a
 // request is changing it, and saved with its trimmed text a moment after each change. The live connections'
 // changes and the API's (PATCH) all go through here, so they merge into the same document.
-import { cardDescriptionMaxLength, textChange } from '@flowboard/shared';
+import { type CursorPosition, cardDescriptionMaxLength, textChange } from '@flowboard/shared';
 import * as Y from 'yjs';
 import type { PrismaClient } from '../db/client.ts';
 
 /** The one shared type in each document. */
 const textKey = 'description';
+
+/** An encoded relative position: an item's id, or the text's name, and which side it keeps to. */
+const maxPositionBytes = 64;
 
 /** A document's state is refused beyond this: the longest description in 4-byte characters, with room for Yjs' own. */
 export const maxStateBytes = 128 * 1024;
@@ -237,5 +240,26 @@ function refusalOf(doc: Y.Doc, update: Uint8Array): string | null {
     return null;
   } finally {
     trial.destroy();
+  }
+}
+
+/**
+ * A cursor a connection sent: two encoded relative positions, each in the description's text. They may name
+ * text the API does not have yet, so they are not looked up: whoever receives them places them when they can.
+ */
+export function isCursorPosition(value: unknown): value is CursorPosition {
+  if (typeof value !== 'object' || value === null) return false;
+  const { anchor, head } = value as Record<string, unknown>;
+  return isPosition(anchor) && isPosition(head);
+}
+
+function isPosition(value: unknown): boolean {
+  if (!(value instanceof Uint8Array) || value.byteLength > maxPositionBytes) return false;
+  try {
+    const position = Y.decodeRelativePosition(value);
+    // In the text itself: after one of its items, or at its start or end by its name; never in a nested type.
+    return position.type === null && (position.item !== null || position.tname === textKey);
+  } catch {
+    return false;
   }
 }

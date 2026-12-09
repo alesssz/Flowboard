@@ -1,11 +1,20 @@
 // Live updates over Socket.IO, on the API's own HTTP server: who may connect (a session, and the API's own
 // Host and Origin), which board each connection follows (one, of the user's) and which card its tab has open,
-// the notices writes send, who else is on each board, and the changes to a card's description written
-// together. Notices carry ids only: what changed is read again through the API, which checks every request;
-// a description's changes go only to the connections that have it open, after their own checks.
+// the notices writes send, who else is on each board, and the changes and cursors in a card's description
+// written together. Notices carry ids only: what changed is read again through the API, which checks every
+// request; a description's changes and cursors go only to the connections that have it open, after their own
+// checks.
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { TLSSocket } from 'node:tls';
-import { type LiveClientEvents, type LiveServerEvents, liveSocketHeader, liveSocketPath } from '@flowboard/shared';
+import {
+  type CursorPosition,
+  type DescriptionCursor,
+  type LiveClientEvents,
+  type LiveServerEvents,
+  liveSocketHeader,
+  liveSocketPath,
+} from '@flowboard/shared';
 import type { Request, Response } from 'express';
 import { Server } from 'socket.io';
 import { signedInUser } from '../auth/require-session.ts';
@@ -13,7 +22,7 @@ import { readSessionFrom, type SessionSource } from '../auth/sessions.ts';
 import { editorsOnly } from '../boards/access.ts';
 import type { PrismaClient } from '../db/client.ts';
 import { isAllowedHost, isAllowedOrigin } from '../security.ts';
-import { createDescriptions, type Descriptions, maxStateBytes } from './descriptions.ts';
+import { createDescriptions, type Descriptions, isCursorPosition, maxStateBytes } from './descriptions.ts';
 
 /** Who made a write: their notice skips the connection they made it from, named by liveSocketHeader. */
 export interface Writer {
@@ -58,6 +67,10 @@ interface SocketData {
   cardId?: string;
   /** The cards whose shared description the tab has open, on that board: the one on screen, and any still sending. */
   descriptionCardIds: Set<string>;
+  /** Names this tab's cursors to the others: not the connection's id, which a request may name as its own. */
+  cursorId: string;
+  /** Where this tab's cursor is, by card, in the descriptions it has open. */
+  cursors: Map<string, CursorPosition>;
 }
 
 /** The largest message is a description's changes, at most a whole document: anything bigger is not read. */
@@ -122,11 +135,54 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [], descriptio
     }
   }
 
+  /** The others with the card's description open: other users' connections, not the user's other tabs. */
+  function peers(socket: LiveSocket, cardId: string): LiveSocket[] {
+    return [...(io.sockets.adapter.rooms.get(descriptionRoom(cardId)) ?? [])].flatMap((id) => {
+      const peer = io.sockets.sockets.get(id);
+      return peer === undefined || peer.data.userId === socket.data.userId ? [] : [peer];
+    });
+  }
+
+  function cursorOf(socket: LiveSocket, cardId: string): DescriptionCursor | null {
+    const position = socket.data.cursors.get(cardId);
+    const { memberId, cursorId } = socket.data;
+    return position === undefined || memberId === undefined ? null : { cardId, cursorId, memberId, position };
+  }
+
+  /** Puts the socket's cursor in the description at `position`, or takes it away, and tells the others. */
+  function placeCursor(socket: LiveSocket, cardId: string, position: CursorPosition | null): void {
+    if (position !== null) socket.data.cursors.set(cardId, position);
+    else if (!socket.data.cursors.delete(cardId)) return;
+    const { memberId, cursorId } = socket.data;
+    if (memberId === undefined) return;
+    for (const peer of peers(socket, cardId)) peer.emit('description:cursor', { cardId, cursorId, memberId, position });
+  }
+
   /** Leaves that shared description, if the socket has it open. */
   async function closeDescription(socket: LiveSocket, cardId: string): Promise<void> {
     if (!socket.data.descriptionCardIds.delete(cardId)) return;
+    placeCursor(socket, cardId, null);
     descriptions.close(cardId);
     await socket.leave(descriptionRoom(cardId));
+  }
+
+  /** Whether the socket's session is still on, with an owner's or editor's role on the board, and the card on it. */
+  async function mayWrite(socket: LiveSocket, boardId: string, cardId: string): Promise<boolean> {
+    const { userId, sessionId } = socket.data;
+    const editable = await prisma.card.count({
+      where: {
+        id: cardId,
+        column: {
+          boardId,
+          board: {
+            members: {
+              some: { userId, role: { in: ['owner', 'editor'] }, user: { sessions: { some: { id: sessionId, expiresAt: { gt: new Date() } } } } },
+            },
+          },
+        },
+      },
+    });
+    return editable > 0;
   }
 
   async function closeDescriptions(socket: LiveSocket): Promise<void> {
@@ -154,6 +210,8 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [], descriptio
     socket.data.userId = session.user.id;
     socket.data.sessionId = session.id;
     socket.data.descriptionCardIds = new Set();
+    socket.data.cursorId = randomUUID();
+    socket.data.cursors = new Map();
     next();
   });
 
@@ -253,34 +311,22 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [], descriptio
           return;
         }
         socket.data.descriptionCardIds.add(cardId);
+        const cursors = peers(socket, cardId).flatMap((peer) => cursorOf(peer, cardId) ?? []);
         await socket.join(descriptionRoom(cardId));
-        answer({ ok: true, ...opened });
+        answer({ ok: true, ...opened, cursors });
       });
     });
 
     socket.on('description:update', (cardId, update, answer) => {
       if (typeof answer !== 'function') return;
       inTurn(async () => {
-        const { boardId, userId, sessionId } = socket.data;
+        const { boardId } = socket.data;
         if (boardId === undefined || !isId(cardId) || !socket.data.descriptionCardIds.has(cardId) || !isBytes(update)) {
           answer({ ok: false, error: 'This description is not open' });
           return;
         }
         // Read again for every change: the session, the role and the card may all have gone since it opened.
-        const editable = await prisma.card.count({
-          where: {
-            id: cardId,
-            column: {
-              boardId,
-              board: {
-                members: {
-                  some: { userId, role: { in: ['owner', 'editor'] }, user: { sessions: { some: { id: sessionId, expiresAt: { gt: new Date() } } } } },
-                },
-              },
-            },
-          },
-        });
-        if (editable === 0) {
+        if (!(await mayWrite(socket, boardId, cardId))) {
           answer({ ok: false, error: editorsOnly });
           return;
         }
@@ -294,6 +340,32 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [], descriptio
       });
     });
 
+    // Cursors move with every key: while one waits its turn, a newer one for the same card replaces it.
+    const waitingCursors = new Map<string, unknown>();
+
+    socket.on('description:cursor', (cardId, position) => {
+      if (!isId(cardId) || !socket.data.descriptionCardIds.has(cardId)) return;
+      const queued = waitingCursors.has(cardId);
+      waitingCursors.set(cardId, position);
+      if (queued) return;
+      inTurn(async () => {
+        const latest = waitingCursors.get(cardId);
+        waitingCursors.delete(cardId);
+        const { boardId } = socket.data;
+        if (boardId === undefined || !socket.data.descriptionCardIds.has(cardId)) return;
+        if (latest === null) {
+          placeCursor(socket, cardId, null);
+          return;
+        }
+        if (!isCursorPosition(latest)) return;
+        // As for a change: a cursor says the tab is writing, so a viewer's, or one whose role or session has
+        // gone, is taken away instead.
+        const writer = await mayWrite(socket, boardId, cardId);
+        if (!socket.data.descriptionCardIds.has(cardId)) return;
+        placeCursor(socket, cardId, writer ? latest : null);
+      });
+    });
+
     socket.on('description:close', (cardId) => {
       inTurn(async () => {
         if (isId(cardId)) await closeDescription(socket, cardId);
@@ -302,7 +374,10 @@ export function createLive(prisma: PrismaClient, { allowedHosts = [], descriptio
 
     // The connection has left its rooms by now; the others on its board are told.
     socket.on('disconnect', () => {
-      for (const cardId of socket.data.descriptionCardIds) descriptions.close(cardId);
+      for (const cardId of socket.data.descriptionCardIds) {
+        placeCursor(socket, cardId, null);
+        descriptions.close(cardId);
+      }
       socket.data.descriptionCardIds.clear();
       if (socket.data.boardId !== undefined) sendPresence(socket.data.boardId);
     });

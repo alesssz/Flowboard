@@ -125,7 +125,13 @@
   color: var(--color-text-muted);
 }
 
-/* Text areas that read as text: a tint on hover, a ring on focus, and the same box in every state. */
+/* The description's field, with the others' cursors over it (DescriptionCursors.css). */
+.card-field__writing {
+  position: relative;
+}
+
+/* Text areas that read as text: a tint on hover, a ring on focus, and the same box in every state; the cursors'
+   layer over the description draws on this box too. */
 .card-field__text {
   display: block;
   box-sizing: border-box;
