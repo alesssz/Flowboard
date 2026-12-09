@@ -1,7 +1,7 @@
 // A card's editable fields, for its detail dialog. Nothing changes shape while editing: the title and the
 // description are text areas drawn as text, the title saved by itself (useAutosaveTitle), the description
-// written together (useSharedDescription), and each detail opens its editor in a panel over the dialog
-// (DetailRow), saving each change as it is made.
+// written together (useSharedDescription), with the others' cursors over it (DescriptionCursors), and each
+// detail opens its editor in a panel over the dialog (DetailRow), saving each change as it is made.
 import {
   type Board,
   type Card,
@@ -9,6 +9,7 @@ import {
   cardTitleMaxLength,
   type Column,
   type Label,
+  type Member,
   type UpdateCardRequest,
 } from '@flowboard/shared';
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -16,13 +17,14 @@ import { Tooltip } from '../Tooltip.tsx';
 import { Avatar } from './Avatar.tsx';
 import { useCanEdit } from './board-role.ts';
 import { useDeleteCard, useUpdateCard } from './card-mutations.ts';
+import { DescriptionCursors } from './DescriptionCursors.tsx';
 import { DetailRow } from './DetailRow.tsx';
 import { formatDay } from './due-date.ts';
 import { DueDate } from './DueDate.tsx';
 import { ConfirmDelete, EditButton } from './FieldControls.tsx';
 import { LabelEditor } from './LabelEditor.tsx';
 import { useMoveCard } from './move-mutations.ts';
-import { useSharedDescription } from './shared-description.ts';
+import { type FieldSelection, useSharedDescription } from './shared-description.ts';
 import { mapIndex } from './text-delta.ts';
 import { useAutoGrow } from './use-auto-grow.ts';
 import { useAutosaveTitle } from './use-autosave-title.ts';
@@ -144,23 +146,31 @@ function CompletedBox({ boardId, card, readOnly }: CompletedBoxProps) {
 interface CardDescriptionFieldProps {
   boardId: string;
   card: Card;
+  /** The board's members, who give the others' cursors their names and colours. */
+  members: Member[];
   headingId: string;
 }
 
+const selectionOf = (area: HTMLTextAreaElement): FieldSelection => ({
+  start: area.selectionStart,
+  end: area.selectionEnd,
+  direction: area.selectionDirection ?? 'none',
+});
+
 /**
  * Plain text with its line breaks, written together (useSharedDescription): every edit is shared as it is made,
- * and the others' arrive around the cursor without moving it. Until the API's copy arrives, the card's saved
- * text shows, read only.
+ * and the others' arrive around the cursor without moving it, their cursors drawn over the text. Until the
+ * API's copy arrives, the card's saved text shows, read only.
  */
-export function CardDescriptionField({ boardId, card, headingId }: CardDescriptionFieldProps) {
+export function CardDescriptionField({ boardId, card, members, headingId }: CardDescriptionFieldProps) {
   const canEdit = useCanEdit();
   const shared = useSharedDescription(boardId, card.id);
   const text = shared.ready ? shared.text : card.description;
   const areaRef = useAutoGrow(text);
   const { justSaved, savedKey, notifySaved } = useSavedNotice();
   // Where the cursor goes once the field shows someone else's change.
-  const nextSelection = useRef<{ start: number; end: number; direction: 'forward' | 'backward' | 'none' } | null>(null);
-  const { onOtherChange, undo, redo } = shared;
+  const nextSelection = useRef<FieldSelection | null>(null);
+  const { onOtherChange, moveCursor, undo, redo } = shared;
 
   useEffect(
     () =>
@@ -179,6 +189,17 @@ export function CardDescriptionField({ boardId, card, headingId }: CardDescripti
     nextSelection.current = null;
     if (selection !== null) areaRef.current?.setSelectionRange(selection.start, selection.end, selection.direction);
   }, [text, areaRef]);
+
+  // A viewer's cursor tells the others nothing: only those who write send theirs.
+  function handleSelect() {
+    if (canEdit && areaRef.current !== null) moveCursor(selectionOf(areaRef.current));
+  }
+
+  // The field may have had the focus before the API's copy arrived, or before the role allowed writing.
+  useEffect(() => {
+    const area = areaRef.current;
+    if (shared.ready && canEdit && area !== null && document.activeElement === area) moveCursor(selectionOf(area));
+  }, [shared.ready, canEdit, areaRef, moveCursor]);
 
   useEffect(() => {
     if (shared.savedCount > 0) notifySaved();
@@ -228,18 +249,24 @@ export function CardDescriptionField({ boardId, card, headingId }: CardDescripti
           onRetry={shared.retry}
         />
       </div>
-      <textarea
-        ref={areaRef}
-        className="card-field__text card-field__text--description"
-        aria-labelledby={headingId}
-        placeholder={canEdit ? 'Add a description…' : 'No description'}
-        readOnly={!canEdit || !shared.ready}
-        rows={3}
-        value={text}
-        maxLength={cardDescriptionMaxLength}
-        onChange={(event) => shared.edit(event.target.value, event.target.selectionEnd)}
-        onKeyDown={handleKeyDown}
-      />
+      <div className="card-field__writing">
+        <textarea
+          ref={areaRef}
+          className="card-field__text card-field__text--description"
+          aria-labelledby={headingId}
+          placeholder={canEdit ? 'Add a description…' : 'No description'}
+          readOnly={!canEdit || !shared.ready}
+          rows={3}
+          value={text}
+          maxLength={cardDescriptionMaxLength}
+          onChange={(event) => shared.edit(event.target.value, event.target.selectionEnd)}
+          onKeyDown={handleKeyDown}
+          onSelect={handleSelect}
+          onFocus={handleSelect}
+          onBlur={() => moveCursor(null)}
+        />
+        {shared.ready && <DescriptionCursors text={text} cursors={shared.cursors} members={members} />}
+      </div>
     </section>
   );
 }

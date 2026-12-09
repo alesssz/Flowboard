@@ -25,6 +25,8 @@ export {
   userNameMaxLength,
 } from './limits.ts';
 export {
+  type CursorPosition,
+  type DescriptionCursor,
   type DescriptionOpenAnswer,
   type LiveBytes,
   type LiveClientEvents,

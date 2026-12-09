@@ -1,8 +1,10 @@
 // Live updates through real connections: who may connect and follow a board, which writes tell whom, who
-// else is on a board, and a card's description written together.
+// else is on a board, and a card's description written together, with its writers' cursors.
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
+  type CursorPosition,
+  type DescriptionCursor,
   type LiveBytes,
   type LiveClientEvents,
   type LiveServerEvents,
@@ -301,7 +303,117 @@ describe('presence', () => {
   });
 });
 
+describe('description cursors', () => {
+  /** Robin with two tabs and Alex with one, all on the first card's description. */
+  async function threeTabs() {
+    const fixture = await boardWithAlex();
+    const robin = await asRobin();
+    const robinOtherTab = await asRobin();
+    const alexClient = await connect({ Cookie: fixture.alex.cookie });
+    for (const client of [robin, robinOtherTab, alexClient]) await client.emitWithAck('board:watch', fixture.board.id);
+    const mine = await openDescription(robin, fixture.cards.first.id);
+    await openDescription(robinOtherTab, fixture.cards.first.id);
+    const theirs = await openDescription(alexClient, fixture.cards.first.id);
+    return { ...fixture, robin, robinOtherTab, alexClient, mine, theirs };
+  }
+
+  it("sends an editor's cursor to the others who have the description open, and to whoever opens it later, never to the user's own tabs", async () => {
+    const { board, cards, members, alex, robin, robinOtherTab, alexClient, mine, theirs } = await threeTabs();
+    const alexHeard = nextNotice(alexClient, 'description:cursor');
+    const ownTabHeard = nextNotice(robinOtherTab, 'description:cursor', 300);
+
+    robin.emit('description:cursor', cards.first.id, selection(mine.doc, 5, 8));
+
+    const heard = (await alexHeard) as DescriptionCursor;
+    expect(heard).toMatchObject({ cardId: cards.first.id, memberId: members.robin.id });
+    expect(placed(heard.position, theirs.doc)).toEqual({ anchor: 5, head: 8 });
+    expect(await ownTabHeard).toBe('none');
+
+    const alexOtherTab = await connect({ Cookie: alex.cookie });
+    await alexOtherTab.emitWithAck('board:watch', board.id);
+    const late = await openDescription(alexOtherTab, cards.first.id);
+    expect(late.answer.ok && late.answer.cursors).toEqual([{ ...heard, position: expect.anything() }]);
+    expect(late.answer.ok && placed(late.answer.cursors[0]?.position ?? null, late.doc)).toEqual({ anchor: 5, head: 8 });
+  });
+
+  it('keeps a cursor at its place in the text as the others write before it', async () => {
+    const { cards, robin, alexClient, mine, theirs } = await threeTabs();
+    const alexHeard = nextNotice(alexClient, 'description:cursor');
+    robin.emit('description:cursor', cards.first.id, selection(mine.doc, 4, 4));
+    const heard = (await alexHeard) as DescriptionCursor;
+
+    edit(theirs.doc, (text) => text.insert(0, 'Alex: '));
+
+    expect(placed(heard.position, theirs.doc)).toEqual({ anchor: 10, head: 10 });
+  });
+
+  it('takes a cursor away when it leaves the field, the description is closed or the connection ends', async () => {
+    const { cards, members, robin, alexClient, mine } = await threeTabs();
+    const gone = { cardId: cards.first.id, memberId: members.robin.id, position: null };
+    async function sendThenTakeAway(takeAway: () => void) {
+      const shown = nextNotice(alexClient, 'description:cursor');
+      robin.emit('description:cursor', cards.first.id, selection(mine.doc, 2, 2));
+      expect(((await shown) as DescriptionCursor).position).not.toBeNull();
+      const hidden = nextNotice(alexClient, 'description:cursor');
+      takeAway();
+      expect(await hidden).toMatchObject(gone);
+    }
+
+    await sendThenTakeAway(() => robin.emit('description:cursor', cards.first.id, null));
+    await sendThenTakeAway(() => robin.emit('description:close', cards.first.id));
+    await openDescription(robin, cards.first.id, mine.doc);
+    await sendThenTakeAway(() => robin.close());
+  });
+
+  it("takes no cursor from a viewer, nor one that is not a place in the description's text", async () => {
+    const { cards, members, robin, alexClient, mine, theirs } = await threeTabs();
+    const other = new Y.Doc();
+    const notInText = {
+      anchor: Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(other.getText('other'), 0)),
+      head: Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(other.getText('other'), 0)),
+    };
+    const robinHeard = nextNotice(robin, 'description:cursor', 300);
+    const alexHeard = nextNotice(alexClient, 'description:cursor', 300);
+
+    for (const wrong of [{ anchor: new Uint8Array([9, 9, 9]), head: new Uint8Array([9]) }, notInText, { anchor: 'a', head: 'b' }]) {
+      robin.emit('description:cursor', cards.first.id, wrong as unknown as CursorPosition);
+    }
+    await prisma.member.update({ where: { id: members.alex.id }, data: { role: 'viewer' } });
+    alexClient.emit('description:cursor', cards.first.id, selection(theirs.doc, 0, 0));
+
+    expect(await alexHeard).toBe('none');
+    expect(await robinHeard).toBe('none');
+    expect(mine.text()).toBe('Line one\nLine two');
+  });
+
+  it('takes away the cursor of a writer who has become a viewer, at their next move', async () => {
+    const { cards, members, robin, alexClient, theirs } = await threeTabs();
+    const shown = nextNotice(robin, 'description:cursor');
+    alexClient.emit('description:cursor', cards.first.id, selection(theirs.doc, 1, 1));
+    expect(((await shown) as DescriptionCursor).position).not.toBeNull();
+
+    await prisma.member.update({ where: { id: members.alex.id }, data: { role: 'viewer' } });
+    const hidden = nextNotice(robin, 'description:cursor');
+    alexClient.emit('description:cursor', cards.first.id, selection(theirs.doc, 2, 2));
+
+    expect(await hidden).toMatchObject({ memberId: members.alex.id, position: null });
+  });
+});
+
 const bytes = (value: LiveBytes) => (value instanceof ArrayBuffer ? new Uint8Array(value) : value);
+
+/** A cursor in `doc`'s description from `anchor` to `head`, each kept to the character before it, as the web app sends it. */
+function selection(doc: Y.Doc, anchor: number, head: number): CursorPosition {
+  const at = (index: number) => Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(doc.getText('description'), index, -1));
+  return { anchor: at(anchor), head: at(head) };
+}
+
+/** Where a cursor received falls in `doc`'s description, or null where it cannot be placed. */
+function placed(position: CursorPosition | null, doc: Y.Doc) {
+  if (position === null) return null;
+  const at = (encoded: LiveBytes) => Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(bytes(encoded)), doc, false)?.index ?? null;
+  return { anchor: at(position.anchor), head: at(position.head) };
+}
 
 /** A tab's copy of the card's description, opened through `client`: the answer, and the copy with what it sent. */
 async function openDescription(client: Client, cardId: string, doc = new Y.Doc()) {

@@ -1,0 +1,84 @@
+/* The others' cursors in a card's description: a layer over the field with the field's box and text
+   (.card-field__text), the text itself transparent so the field's shows through. */
+
+.card-field__text.description-cursors,
+.card-field__text.description-cursors:hover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  background: transparent;
+  pointer-events: none;
+}
+
+.description-cursors__selection {
+  background: color-mix(in srgb, var(--tone) 22%, transparent);
+}
+
+/* An empty inline box at the caret's place, as tall as the text: the bar, its head and the name hang from it. */
+.description-cursor {
+  position: relative;
+}
+
+.description-cursor::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--tone);
+}
+
+.description-cursor__head {
+  position: absolute;
+  top: -3px;
+  left: -3.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+  pointer-events: auto;
+}
+
+.description-cursor__name {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: -1px;
+  padding: 1px 6px;
+  border-radius: 5px 5px 5px 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  color: var(--tone-text);
+  background: var(--tone-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.2s,
+    visibility 0.2s;
+}
+
+.description-cursor__name[data-side='left'] {
+  right: -1px;
+  left: auto;
+  border-radius: 5px 5px 0 5px;
+}
+
+.description-cursor--moved .description-cursor__name,
+.description-cursor__head:hover + .description-cursor__name {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .description-cursor__name {
+    transition: none;
+  }
+}

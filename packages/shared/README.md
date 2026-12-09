@@ -55,7 +55,7 @@ src/
 ├── label-requests.ts      label request schemas, and CreateLabelRequest, UpdateLabelRequest
 ├── member-requests.ts     the member request schema, and UpdateMemberRequest
 ├── limits.ts              field and password limits, free of Zod
-├── live.ts                the Socket.IO events of live updates, presence and shared descriptions, their path and the writer's header
+├── live.ts                the Socket.IO events of live updates, presence and shared descriptions with their cursors, their path and the writer's header
 ├── palette.ts             paletteColors and PaletteColor, free of Zod; mirrored by the database enum
 ├── roles.ts               memberRoles and MemberRole, free of Zod; mirrored by the database enum
 ├── text-change.ts         textChange: the one splice between two texts, applied to a shared description by both apps

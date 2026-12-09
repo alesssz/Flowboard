@@ -1,5 +1,5 @@
-// Live updates, presence and a description written together, between two people on the same board, each in a
-// browser of their own.
+// Live updates, presence and a description written together, with each one's cursor, between two people on the
+// same board, each in a browser of their own.
 import { addCard, addMember, createBoard, expect, test } from '../src/fixtures.ts';
 
 test("shows each one's changes to the other, and who else is on the board and the card", async ({ ada, someoneElse }) => {
@@ -65,4 +65,28 @@ test('lets two people write the same description at once, each keeping what the 
   await ada.page.reload();
   await ada.page.getByRole('button', { name: 'Plan the launch', exact: true }).click();
   await expect(adaText).toHaveValue('Plan: ship on Friday.');
+});
+
+test("shows where the others are in a description, with their name for a moment after each move, until they leave it", async ({ ada, someoneElse }) => {
+  const board = await createBoard(ada, 'Launch');
+  await addCard(ada, board, 'To do', 'Plan the launch');
+  const sam = await someoneElse('Sam Patel');
+  await addMember(ada, board, sam, 'editor');
+  for (const person of [ada, sam]) {
+    await person.page.goto(`/boards/${board.id}`);
+    await person.page.getByRole('button', { name: 'Plan the launch', exact: true }).click();
+  }
+  const adaText = ada.page.getByRole('dialog', { name: 'Plan the launch' }).getByRole('textbox', { name: 'Description' });
+  const adaOnSamScreen = sam.page.getByRole('dialog', { name: 'Plan the launch' }).getByRole('region', { name: 'Description' }).getByText('Ada Okafor');
+
+  await adaText.click();
+  await ada.page.keyboard.type('Ship on Friday.');
+  await expect(adaOnSamScreen).toBeVisible();
+  await expect(adaOnSamScreen).toBeHidden();
+
+  await ada.page.keyboard.press('ArrowLeft');
+  await expect(adaOnSamScreen).toBeVisible();
+
+  await ada.page.keyboard.press('Escape');
+  await expect(adaOnSamScreen).toHaveCount(0);
 });
